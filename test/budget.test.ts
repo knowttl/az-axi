@@ -52,7 +52,6 @@ import { run as runActivity } from "../src/commands/activity.js";
 import { run as runDefender } from "../src/commands/defender.js";
 import { run as runExposure } from "../src/commands/exposure.js";
 import { run as runLogs } from "../src/commands/logs.js";
-import { run as runApi } from "../src/commands/api.js";
 import { run as runSecurity } from "../src/commands/security.js";
 import { run as runSentinel } from "../src/commands/sentinel.js";
 import { run as runTag } from "../src/commands/tag.js";
@@ -108,9 +107,6 @@ import {
   discoveryAccount,
   WORKSPACE,
   activityEvents,
-  apiListResponse,
-  apiWriteState,
-  apiWriteBody,
   configListProfiles,
   defenderAlertDetail,
   defenderAlertUpdateState,
@@ -188,8 +184,6 @@ const CEILINGS: Record<string, number> = {
   "sentinel data-connector show": 204,
   exposure: 298,
   "logs query": 184,
-  api: 135,
-  "api execute": 140,
   "az group show": 60,
   "storage container list": 93,
   "storage container show": 59,
@@ -587,35 +581,5 @@ describe("token budgets", () => {
       "logs query",
       await runLogs(argv.slice(1)),
     );
-  });
-
-  it("api stays under its ceiling", async () => {
-    sendMock.mockResolvedValue(ok(apiListResponse));
-    await expectUnderBudget(
-      "api",
-      await runApi(["GET", "/subscriptions", "--api-version", "2022-12-01"]),
-    );
-  });
-
-  it("api execute stays under its ceiling", async () => {
-    writeFileSync(join(dir, "config.json"), JSON.stringify(configListProfiles));
-    sendMock.mockResolvedValueOnce(ok(apiWriteState)).mockResolvedValueOnce({
-      ...ok({}), requestId: "req-write", correlationId: "corr-write",
-    });
-    const result = await runApi(["PATCH", `/subscriptions/${SUB_A}/resourceGroups/rg-demo`, "--api-version", "2021-04-01",
-      "--profile", "sandbox", "--body", '{"tags":{"env":"prod"}}', "--execute"]);
-    await expectUnderBudget("api execute", { ...result, durationSec: 1 });
-  });
-
-  it("api execute with a multiline body file stays under the existing ceiling", async () => {
-    writeFileSync(join(dir, "config.json"), JSON.stringify(configListProfiles));
-    const bodyFile = join(dir, "body.json");
-    writeFileSync(bodyFile, JSON.stringify(apiWriteBody, null, 2));
-    sendMock.mockResolvedValueOnce(ok(apiWriteState)).mockResolvedValueOnce({
-      ...ok({}), requestId: "req-write", correlationId: "corr-write",
-    });
-    const result = await runApi(["PATCH", `/subscriptions/${SUB_A}/resourceGroups/rg-demo`, "--api-version", "2021-04-01",
-      "--profile", "sandbox", "--body-file", bodyFile, "--execute"]);
-    await expectUnderBudget("api execute", { ...result, durationSec: 1 });
   });
 });

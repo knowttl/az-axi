@@ -1,6 +1,6 @@
 # az-axi
 
-Azure inspection and gated operations for agents and the humans running them, with compact TOON output.
+Azure inspection and operations for agents and the humans running them, with compact TOON output.
 
 [![npm version](https://img.shields.io/npm/v/%40knowttl%2Faz-axi)](https://www.npmjs.com/package/@knowttl/az-axi) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12.0-green)](package.json) [![npm provenance](https://img.shields.io/badge/npm-provenance-blue)](https://www.npmjs.com/package/@knowttl/az-axi#provenance) [![AXI](https://img.shields.io/badge/AXI-Agent%20eXperience%20Interface-blue)](https://github.com/knowttl)
 
@@ -11,7 +11,8 @@ Azure inspection and gated operations for agents and the humans running them, wi
 Azure CLI JSON and raw REST responses expose more fields than an agent usually needs to choose its next action.
 az-axi provides bounded TOON metadata views, explicit empty states and scoped next-step hints through a shell interface.
 Native commands call Azure REST APIs directly; Azure CLI supplies the default ambient authentication.
-Writes require explicit gates, previews and verification so agents can inspect Azure before proposing a change.
+Named write commands use explicit gates, previews and verification so agents can inspect Azure before proposing a change.
+The raw `api` passthrough sends ARM writes directly.
 
 ## Quickstart
 
@@ -63,8 +64,9 @@ See [hook setup, limits and removal paths](docs/safety.md#agent-approval-hook) t
 ## What it covers
 
 For community catalogs: az-axi is a shell CLI for inspecting Azure inventory, access, activity, security posture and service metadata, with Resource Graph and Log Analytics queries.
-It uses the caller's Azure permissions and configured scope; it does not grant access or provide a comprehensive security audit.
-See [Safety](#safety) for write gates and metadata access boundaries.
+The CLI uses the caller's Azure permissions.
+Named writes also enforce the configured subscription allowlist.
+See [Safety](#safety) for named write gates, passthrough restrictions and metadata access boundaries.
 
 | Group | Purpose | Read/write | Reference |
 | --- | --- | --- | --- |
@@ -74,7 +76,7 @@ See [Safety](#safety) for write gates and metadata access boundaries.
 | Infrastructure and governance | Inspect compute, networks, DNS and policy; update tags or create Deny NSG rules | Read/gated write | [Commands](docs/commands.md#command-surface-and-subcommands) |
 | Monitoring and queries | Query metrics, Resource Graph and Log Analytics | Read | [Query inputs](docs/commands.md#queries-and-request-bodies) |
 | Data-plane metadata | Inspect Blob, Key Vault and ACR metadata | Read | [Security boundaries](docs/safety.md#metadata-reads-and-security-boundaries) |
-| REST and operations | Preview permitted ARM writes, execute gated requests and check operations | Read/gated write | [REST gates](docs/safety.md#rest-previews-and-execution) |
+| REST and operations | Send raw ARM reads, queries and writes, and check operations | Read/write | [REST passthrough writes](docs/safety.md#rest-passthrough-writes) |
 
 Use a complete command path followed by `--help` when a command fails or its selectors, flags or defaults are unfamiliar.
 The [command guide and generated exact leaf table](docs/commands.md#exact-command-reference) cover the full surface and compatibility aliases.
@@ -84,13 +86,11 @@ The [command guide and generated exact leaf table](docs/commands.md#exact-comman
 
 ## Safety
 
-Azure operations are read-only by default; `config init` and `setup hooks` only write local settings.
-Every Azure write requires a human-edited profile with `allowWrites: true` and a nonempty `subscriptions` allowlist; read-scope flags cannot widen it.
-Permitted writes preview unless `--execute` is supplied; destructive execution also requires an exact `--confirm <resource-name>` match.
-`AZ_AXI_READ_ONLY=1` blocks previews and execution; preview reads and deployment what-if may contact Azure.
+Named commands read Azure by default; `config init` and `setup hooks` only write local settings.
+The raw `api` passthrough sends ARM writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
 Review previews and use the [least-privilege permissions](docs/safety.md#permissions) appropriate to each service.
-See the [complete write matrix, verification limits and local audit log](docs/safety.md#writes).
-The [Claude Bash guard](docs/safety.md#agent-approval-hook) asks for approval of recognized execution commands in interactive sessions with permission prompts enabled.
+See the [named-write gates, command matrix, verification limits and audit log](docs/safety.md#writes).
+The [Claude Bash guard](docs/safety.md#agent-approval-hook) asks for approval of recognized `--execute` commands and `api` write methods in interactive sessions with permission prompts enabled.
 Credentials come from existing Azure CLI sign-in or private SecretRefs; az-axi does not persist acquired bearer tokens.
 Recognized secrets are redacted, but arbitrary provider text may contain sensitive data; inspect output before sharing it.
 See [credential protections](docs/configuration.md#authentication) and [metadata and data boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
@@ -114,8 +114,8 @@ Select profiles with `--profile` or `AZ_AXI_PROFILE`; see [precedence, SecretRef
 | `AZ_AXI_TENANT`, `AZ_AXI_SUBSCRIPTION` | Deprecated tenant/subscription aliases | Unset |
 | `AZ_AXI_ARM_TOKEN`, `AZ_AXI_LOGS_TOKEN`, `AZ_AXI_GRAPH_TOKEN` | ARM, Log Analytics and Graph token SecretRefs | Unset |
 | `AZ_AXI_STORAGE_TOKEN`, `AZ_AXI_VAULT_TOKEN`, `AZ_AXI_REGISTRY_TOKEN` | Native data-plane token SecretRefs | Unset |
-| `AZ_AXI_READ_ONLY` | Force write protection (`1` or `true`) | Off |
-| `AZ_AXI_WRITE_LOG` | Override dispatched-write journal path | Platform state directory + `writes.log` |
+| `AZ_AXI_READ_ONLY` | [Force read-only mode](docs/configuration.md#environment-variables), including for `api` | Off |
+| `AZ_AXI_WRITE_LOG` | Override the named-write journal path | Platform state directory + `writes.log` |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix config/state roots | `~/.config`, `~/.local/state` |
 | `APPDATA`, `LOCALAPPDATA` | Windows config/state roots | `~/AppData/Roaming`, `~/AppData/Local` |
 | `NODE_EXTRA_CA_CERTS` | Extra PEM root CA file for TLS | Unset |

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
 import { clearCredentialCache } from "../src/lib/auth.js";
-import { ApiRequestError, buildUrl, request, requestAll, requestList, sendRequest } from "../src/lib/client.js";
+import { ApiRequestError, buildUrl, request, requestAll, requestList, sendPassthroughRequest, sendRequest } from "../src/lib/client.js";
 import type { ResolvedProfile } from "../src/lib/config.js";
 import { redact } from "../src/lib/redact.js";
 import { nativeListBudget } from "../src/lib/nativePaging.js";
@@ -22,6 +22,7 @@ const fetchMock = vi.fn();
 
 beforeEach(() => {
   clearCredentialCache();
+  vi.stubEnv("AZ_AXI_READ_ONLY", "0");
   process.env.AZ_AXI_ARM_TOKEN = TOKEN;
   process.env.AZ_AXI_LOGS_TOKEN = TOKEN;
   process.env.AZ_AXI_GRAPH_TOKEN = TOKEN;
@@ -31,6 +32,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   delete process.env.AZ_AXI_ARM_TOKEN;
   delete process.env.AZ_AXI_LOGS_TOKEN;
   delete process.env.AZ_AXI_GRAPH_TOKEN;
@@ -123,28 +125,19 @@ describe("client execution backstop", () => {
     }
   });
 
-  it.each(["subscriptions/client1", "tenant/access", "tenant/gitAccess"])("gates API Management %s key rotation at the transport boundary", async (suffix) => {
-    const name = suffix.split("/").at(-1)!;
+  it.each(["subscriptions/client1", "tenant/access", "tenant/gitAccess"])("refuses API Management %s key rotation as a credential action", async (suffix) => {
     for (const action of ["regeneratePrimaryKey", "regenerateSecondaryKey"]) {
       for (const representation of [action, action.toUpperCase(), `%72${action.slice(1)}/?api-version=1`]) {
         const target = `${path}/providers/Microsoft.ApiManagement/service/apim1/${suffix}/${representation}`;
         for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
-          fetchMock.mockReset().mockResolvedValueOnce(new Response(null, { status: 204 }));
-          const options = { method: "POST", path, apiVersion: "1", execute: true };
-          for (const confirm of [undefined, "wrong", action]) {
-            await expect(sendRequest(writer(), { ...options, confirm })).rejects.toMatchObject({
-              code: confirm === undefined ? "CONFIRM_REQUIRED" : "CONFIRM_MISMATCH",
-            });
-          }
-          await expect(sendRequest(writer(), { ...options, execute: false, confirm: name }))
-            .rejects.toMatchObject({ code: "API_ERROR" });
-          expect(fetchMock).not.toHaveBeenCalled();
-          expect(await sendRequest(writer(), { ...options, confirm: name })).toMatchObject({ status: 204 });
-          expect(fetchMock).toHaveBeenCalledOnce();
-          expect(fetchMock.mock.calls[0]![1]).toMatchObject({ method: "POST" });
+          await expect(sendRequest(writer(), { method: "POST", path, apiVersion: "1", execute: true, confirm: suffix.split("/").at(-1)! }))
+            .rejects.toMatchObject({ code: "READ_ONLY" });
+          await expect(sendPassthroughRequest(profile(), { method: "POST", path, apiVersion: "1" }))
+            .rejects.toMatchObject({ code: "READ_ONLY" });
         }
       }
     }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each(["delete", "DELETE", "%64elete/?api-version=1"])("gates VMSS POST %s at the transport boundary", async (action) => {
@@ -273,6 +266,38 @@ describe("client execution backstop", () => {
       confirm: "rg-demo", ifMatch: '"reviewed"' });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE", headers: { "If-Match": '"reviewed"' } });
+  });
+});
+
+describe("passthrough send path", () => {
+  const sub = "00000000-0000-0000-0000-000000000021";
+  const path = `/subscriptions/${sub}/resourceGroups/rg-demo`;
+
+  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s on a profile without writes and outside its subscriptions", async (method) => {
+    fetchMock.mockImplementation(async () => json({}));
+    const other = "00000000-0000-0000-0000-000000000022";
+    const scoped = profile({ subscriptions: [other], writeSubscriptions: [other] });
+    await sendPassthroughRequest(scoped, { method, path, apiVersion: "1", body: { tags: {} }, ifMatch: '"seen"' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://management.azure.com${path}?api-version=1`);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method, body: '{"tags":{}}', headers: { "If-Match": '"seen"' } });
+  });
+
+  it.each(["1", "true"])("refuses every write before credentials when AZ_AXI_READ_ONLY=%s", async (value) => {
+    vi.stubEnv("AZ_AXI_READ_ONLY", value);
+    for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
+      await expect(sendPassthroughRequest(profile(), { method, path, apiVersion: "1" }))
+        .rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the credential and non-ARM blocks", async () => {
+    await expect(sendPassthroughRequest(profile(), { method: "POST", path: `${path}/providers/Microsoft.Storage/storageAccounts/sa/listKeys`, apiVersion: "1" }))
+      .rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
+      .rejects.toMatchObject({ code: "READ_ONLY" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

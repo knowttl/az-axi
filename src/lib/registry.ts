@@ -107,7 +107,7 @@ export const COMMAND_LEAVES = [
   { path: "sentinel data-connector show", effect: "read", capability: "native", flags: { "workspace-name": "value", "resource-group": "value", workspace: "value", name: "value", ids: "value" } },
   { path: "exposure", effect: "read", capability: "native", flags: { ...NATIVE_LIST_FLAGS, check: "value", "show-query": "boolean" } },
   { path: "monitor log-analytics query", handlerPath: "logs query", aliases: ["logs query"], effect: "read", capability: "native", positionalInput: true, flags: { workspace: "value", timespan: "value", file: "value" }, canonicalFlags: { "analytics-query": "value" } },
-  { path: "api", effect: "dynamic", capability: "native", positionalInput: true, flags: { resource: "value", "api-version": "value", query: "value", body: "value", "body-file": "value", raw: "boolean", all: "boolean", execute: "boolean", confirm: "value", "if-match": "value", timeout: "value", "no-wait": "boolean" } },
+  { path: "api", effect: "dynamic", capability: "native", positionalInput: true, flags: { resource: "value", "api-version": "value", query: "value", body: "value", "body-file": "value", raw: "boolean", all: "boolean", "if-match": "value" } },
   { path: "op status", effect: "read", capability: "native", positionalInput: true },
   { path: "az group show", effect: "read", capability: "passthrough", flags: { name: "value", "resource-group": "value" } },
   { path: "storage container list", effect: "read", capability: "native", flags: { ...NATIVE_LIST_FLAGS, "account-name": "value", "auth-mode": "value", prefix: "literal", marker: "literal" } },
@@ -257,7 +257,7 @@ export function assertEffectAllows(cls: RequestClass): void {
 }
 
 export const DESCRIPTION =
-  "Read-only Azure inspection for agents: resource inventory, RBAC, activity log, Defender for Cloud and Log Analytics";
+  "Azure inspection for agents: resource inventory, RBAC, activity log, Defender for Cloud and Log Analytics";
 
 const HELP_OVERVIEWS = {
   auth: "az-axi auth status                       # selected profile, identity and credential sources",
@@ -283,7 +283,7 @@ const HELP_OVERVIEWS = {
   sentinel: "az-axi sentinel incident list|show|bundle|list-alert|list-entity|update|comment create  # Sentinel incidents and related alerts/entities in one Log Analytics workspace\naz-axi sentinel alert-rule list|show  # Sentinel analytics rules in one Log Analytics workspace\naz-axi sentinel data-connector list|show  # Sentinel data connectors in one Log Analytics workspace",
   exposure: "az-axi exposure [--check all]             # internet-exposed resources",
   logs: "az-axi logs query \"<kql>\" --workspace <alias|guid>  # Log Analytics KQL query",
-  api: 'az-axi api GET "/subscriptions?api-version=2022-12-01"  # escape hatch for any read or query request',
+  api: 'az-axi api GET "/subscriptions?api-version=2022-12-01"  # raw REST passthrough; ARM writes are sent directly',
   op: "az-axi op status <operation-url>         # check a long-running operation",
   az: "az-axi az group show -n <name> --subscription <uuid>  # reviewed Azure CLI read",
   storage: "az-axi storage container|blob list|show   # Entra-only Blob service properties",
@@ -423,7 +423,7 @@ const HELP_FOOTER = [
   "",
   "Selector flags on every command: --profile, --tenant, --subscription a,b, --management-group, --config.",
   "Output: TOON on stdout. --full disables truncation, --fields a,b limits list columns, --limit N caps rows.",
-  "Read-only by default; $AZ_AXI_READ_ONLY=1 forces read-only for the whole process.",
+  "Named commands read by default and gate their writes; api sends ARM writes directly. $AZ_AXI_READ_ONLY=1 refuses every write.",
 ];
 
 const HELP_TEXT = {
@@ -461,7 +461,7 @@ const HELP_TEXT = {
     "",
     "Install or repair the agent SessionStart hooks for az-axi ambient context (Claude Code, Codex, OpenCode).",
     "Also install or repair the packaged Claude Code PreToolUse Bash approval guard in ~/.claude/settings.json.",
-    "The guard requests human approval for recognizable az-axi invocations with --execute; unrelated settings and hooks are preserved.",
+    "The guard requests human approval for recognizable az-axi invocations with --execute or an api POST, PUT, PATCH or DELETE; unrelated settings and hooks are preserved.",
     "The hook runs the local-only az-axi-hook entry point at session start: profile, scope, write posture, version and one next step.",
     "Requires a persistent installation; temporary directories, worktrees and pipeline builds cannot be registered as hook targets.",
     "No network, no Azure call, no `az`; unconfigured machines report \"not configured\" and exit 0.",
@@ -572,19 +572,17 @@ const HELP_TEXT = {
   ].join("\n"),
   api: [
     "az-axi api [GET|POST|PUT|PATCH|DELETE] <path> [--resource arm|logs|graph] [--api-version <v>]",
-    "         [--query 'k=v&k2=v2'] [--body '<json>' | --body-file <path>] [--raw] [--all] [--execute] [--confirm <name>] [--if-match <etag>] [--timeout <seconds>] [--no-wait]",
+    "         [--query 'k=v&k2=v2'] [--body '<json>' | --body-file <path>] [--raw] [--all] [--if-match <etag>]",
     "az-axi api /subscriptions --api-version 2022-12-01",
     "",
-    "Escape hatch for any read or query request. Paths are relative to the host root.",
+    "Raw REST passthrough for any read, query or ARM write. Paths are relative to the host root.",
     "--api-version is required for arm when the path has no api-version query parameter.",
     "JSON body: use --body, --body-file, or piped stdin (exactly one source). Empty stdin means no body; invalid JSON is refused before requests.",
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
-    "Writes and destructive requests return a dry-run preview using reads or a deployment what-if query.",
-    "See README.md#writes for access, preview output and execution behavior.",
-    "Destructive execution needs --confirm <resource-name>.",
-    "--execute re-checks current state before sending; --if-match protects the reviewed ETag.",
-    "Async writes poll for up to --timeout seconds (default 600); --no-wait returns an op status command.",
+    "ARM writes (POST, PUT, PATCH, DELETE) are sent once as given: no profile opt-in, preview, --confirm or write log.",
+    "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
+    "$AZ_AXI_READ_ONLY=1 refuses every write. Credential-returning actions and graph or logs writes are always refused.",
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",
     "az-axi api PATCH <resource-path> --api-version <v> < body.json",
@@ -635,7 +633,7 @@ const ALIAS_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const TOP_LEVEL_HELP = [
-  "az-axi - Azure inspection for agents, read-only by default with gated writes",
+  "az-axi - Azure inspection for agents, with gated named writes and a raw REST passthrough",
   "Usage: az-axi [selector flags] <command> [arguments] [flags]",
   "Run az-axi with no command for the dashboard; use <complete-leaf-path> --help for flags and examples.",
   ...HELP_GROUPS.flatMap(([title, names]) => ["", `${title}:`, ...names.map((name) => HELP_OVERVIEWS[name])]),
@@ -648,7 +646,7 @@ export const TOP_LEVEL_HELP = [
   "Supported command aliases (same handler and write gates as the target):",
   ...COMMAND_LEAVES.flatMap((leaf: CommandLeaf) => (leaf.aliases ?? []).map((alias) => `az-axi ${alias}  # alias of ${leaf.path}; ${ALIAS_DESCRIPTIONS[leaf.path]}`)),
   ...HELP_FOOTER,
-  "Writes preview first; execution requires human approval and --execute. Destructive execution also requires --confirm <name>.",
+  "Named writes preview first; execution requires human approval and --execute. Destructive execution also requires --confirm <name>.",
   "",
   "Deprecated configuration aliases (retained for one minor release):",
   "AZ_AXI_SUBSCRIPTION -> AZ_AXI_SUBSCRIPTIONS; AZ_AXI_TENANT -> AZ_AXI_TENANT_ID; tokenEnv -> resource Token SecretRef fields.",

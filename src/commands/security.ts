@@ -255,7 +255,7 @@ async function runAlertUpdate(args: ParsedArgs): Promise<Record<string, unknown>
       selectors, timeoutMs, noWait: flagBool(args, "no-wait") });
   }
   const preview = await dryRun({ profile, resource: "arm", method: "POST", path, cls,
-    body: undefined, desiredState, apiVersion: DEFENDER_ALERTS, ifMatch, selectors });
+    body: undefined, desiredState, apiVersion: DEFENDER_ALERTS });
   const command = ["az-axi security alert update", selectors, formatFlagValue("subscription", subscription),
     formatFlagValue("location", flagText(args, "location")!), formatFlagValue("name", flagText(args, "name")!),
     formatFlagValue("status", action), ...(group === undefined ? [] : [formatFlagValue("resource-group", group)]),

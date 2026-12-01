@@ -1,15 +1,15 @@
 {
   "tokenizer": "o200k_base",
   "skill": {
-    "frontmatter": 56,
-    "body": 5591,
-    "total": 5646
+    "frontmatter": 64,
+    "body": 5694,
+    "total": 5757
   },
   "help": {
-    "topLevel": 1420,
+    "topLevel": 1435,
     "auth": 51,
     "home": 244,
-    "setup": 172,
+    "setup": 182,
     "doctor": 234,
     "config": 186,
     "sub": 58,
@@ -26,20 +26,20 @@
     "sentinel": 2909,
     "exposure": 457,
     "logs": 343,
-    "api": 533,
+    "api": 506,
     "op": 98,
     "az": 308,
     "storage": 495,
     "keyvault": 476,
     "acr": 476,
     "network": 547,
-    "policy": 469,
-    "lock": 445,
-    "deny-assignment": 511,
-    "role": 458,
+    "policy": 461,
+    "lock": 432,
+    "deny-assignment": 498,
+    "role": 442,
     "vm": 1351,
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 19964
+  "helpTotal": 19912
 }

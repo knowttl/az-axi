@@ -1,491 +1,252 @@
-import { AxiError } from "axi-sdk-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../src/lib/stdin.js", () => ({ readStdinIfPiped: vi.fn().mockResolvedValue(undefined) }));
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { run } from "../src/commands/api.js";
-import { ApiRequestError, sendRequest, type ApiResponse } from "../src/lib/client.js";
-import type { ResolvedProfile } from "../src/lib/config.js";
-import { appendWriteLog } from "../src/lib/writeLog.js";
-import { identityOf } from "../src/lib/auth.js";
-
-vi.mock("../src/lib/client.js", async (original) => ({
-  ...await original<typeof import("../src/lib/client.js")>(), sendRequest: vi.fn(),
-}));
-vi.mock("../src/lib/writeLog.js", () => ({ appendWriteLog: vi.fn() }));
-vi.mock("../src/lib/context.js", () => ({ profileFromArgs: () => profile }));
-vi.mock("../src/lib/auth.js", async (original) => ({
-  ...await original<typeof import("../src/lib/auth.js")>(), identityOf: vi.fn(),
-}));
+import { deploymentOperationUrl, deploymentBody, deploymentRecord, fluxTracking, TRACKING_VERSION } from "./fixtures/armTracking.js";
+import { json, useOfflineHttp } from "./offlineHttp.js";
 
 const SUB = "00000000-0000-0000-0000-000000000021";
 const TARGET = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
-const OPERATION = `https://management.azure.com/subscriptions/${SUB}/operations/op1?api-version=1`;
-let profile: ResolvedProfile;
-const send = vi.mocked(sendRequest);
-const log = vi.mocked(appendWriteLog);
-// source: Resource Groups - Get response and Track asynchronous Azure operations (synthetic IDs).
-const response = (body: unknown = {}, status = 200, headers: Record<string, string> = {}): ApiResponse<unknown> => ({
-  body, status, headers, requestId: "req-write", correlationId: "corr-write", clientRequestId: "client-write",
-});
-const execute = (extra: string[] = [], method = "PATCH", body = '{"tags":{"env":"prod"}}') =>
-  run([method, TARGET, "--api-version", "1", "--body", body, "--execute", ...extra]);
+const DEPLOYMENT = `/subscriptions/${SUB}/providers/Microsoft.Resources/deployments/dep1`;
+const OPERATION = deploymentOperationUrl(DEPLOYMENT);
+const FLUX = fluxTracking(TARGET);
+const http = useOfflineHttp();
+const { fetchMock, requests } = http;
 
 beforeEach(() => {
-  vi.stubEnv("AZ_AXI_READ_ONLY", "0");
-  profile = { name: "writer", source: "implicit", auth: "token", allowWrites: true,
-    subscriptions: [SUB], writeSubscriptions: [SUB] };
-  send.mockReset();
-  log.mockReset();
-  vi.mocked(identityOf).mockReset().mockResolvedValue({ name: "analyst@contoso.com", type: "user", tenantId: "00000000-0000-0000-0000-000000000001" });
-  send.mockResolvedValueOnce(response({ tags: { env: "dev" }, etag: '"body-etag"' }, 200, { etag: '"fresh"' }));
+  writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, profiles: { reader: { auth: "token" } } }), { mode: 0o600 });
+  vi.stubEnv("AZ_AXI_PROFILE", "reader");
+  fetchMock.mockImplementation(() => Promise.resolve(json()));
 });
 
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
-});
-
-describe.each(["locks", "denyAssignments", "policyAssignments"])("protected authorization API writes: %s", (type) => {
-  describe.each(["DELETE", "PUT", "PATCH"])("%s", (method) => {
-    const path = `${TARGET}/providers/Microsoft.Authorization/${type}/protected1`;
-    const argv = [method, path, "--api-version", "1", "--body", '{"tags":{"env":"prod"}}', "--execute"];
-
-    it("refuses execution without destructive confirmation before transport", async () => {
-      await expect(run(argv)).rejects.toMatchObject({ code: "CONFIRM_REQUIRED" });
-      expect(send).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-    });
-
-    it("refuses execution with the wrong resource confirmation before transport", async () => {
-      await expect(run([...argv, "--confirm", "wrong"])).rejects.toMatchObject({ code: "CONFIRM_MISMATCH" });
-      expect(send).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-    });
-
-    it("refuses confirmed execution on a read-only profile before transport", async () => {
-      profile.allowWrites = false;
-      await expect(run([...argv, "--confirm", "protected1"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
-      expect(send).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-    });
-
-    it("refuses confirmed execution when read-only is forced before transport", async () => {
-      vi.stubEnv("AZ_AXI_READ_ONLY", "1");
-      await expect(run([...argv, "--confirm", "protected1"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
-      expect(send).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-    });
-
-    it("executes with the existing safeguards and records the destructive class", async () => {
-      send.mockResolvedValueOnce(response({}, 204));
-      expect(await run([...argv, "--confirm", "protected1"])).toMatchObject({ result: "done", status: 204 });
-      expect(send.mock.calls[1]?.[1]).toMatchObject({ method, execute: true, confirm: "protected1", body: { tags: { env: "prod" } } });
-      expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ class: "destructive", method }));
-    });
+describe("api passthrough writes", () => {
+  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s with its path and body in one request and no audit entry", async (method) => {
+    const body = { tags: { env: "prod" } };
+    expect(await run([method, TARGET, "--api-version", "1", "--body", JSON.stringify(body)])).toEqual({ status: 200 });
+    expect(requests()).toEqual([{ method, url: `https://management.azure.com${TARGET}?api-version=1`, body }]);
+    expect(existsSync(http.journalPath)).toBe(false);
   });
-});
 
-describe("API write execution", () => {
+  it("forwards --if-match on a write", async () => {
+    await run(["PATCH", TARGET, "--api-version", "1", "--body", "{}", "--if-match", '"reviewed"']);
+    expect(requests()).toEqual([{ method: "PATCH", url: `https://management.azure.com${TARGET}?api-version=1`, body: {}, ifMatch: '"reviewed"' }]);
+  });
+
+  it("tells a stale If-Match write to read the resource again, not to re-run a dry run", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ error: { code: "PreconditionFailed", message: "etag" } }, 412)));
+    await expect(run(["PATCH", TARGET, "--api-version", "1", "--body", "{}", "--if-match", '"stale"'])).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED", suggestions: expect.arrayContaining([expect.stringContaining("For api, GET the resource again for a fresh ETag")]),
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it.each([
-    ["Microsoft.ContainerRegistry/registries/registry1", "regenerateCredential", { name: "password" }],
-    ["Microsoft.ContainerRegistry/registries/registry1", "generateCredentials", { tokenId: "token1" }],
-    ["Microsoft.OperationalInsights/workspaces/workspace1", "sharedKeys", undefined],
-    ["Microsoft.OperationalInsights/workspaces/workspace1", "regenerateSharedKey", { keyType: "primary" }],
-    ["Microsoft.DocumentDB/databaseAccounts/account1", "readonlykeys", undefined],
-    ["Microsoft.Logic/workflows/workflow1/triggers/manual", "listCallbackUrl", undefined],
-    ["Microsoft.Compute/virtualMachines/vm1", "retrieveBootDiagnosticsData", undefined],
-    ["Microsoft.Compute/virtualMachineScaleSets/scale1/virtualMachines/0", "retrieveBootDiagnosticsData", undefined],
-  ] as const)("never previews or executes %s/%s", async (resource, action, body) => {
-    for (const representation of [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`]) {
+    ["Microsoft.Compute/virtualMachines/vm1", "redeploy"],
+    ["Microsoft.Compute/virtualMachineScaleSets/scale1", "delete"],
+    ["Microsoft.Compute/virtualMachines/vm1", "powerOff"],
+    ["Microsoft.Authorization/locks", "lock1"],
+  ])("sends destructive %s/%s without confirmation", async (resource, action) => {
+    const method = resource.endsWith("locks") ? "DELETE" : "POST";
+    const path = `${TARGET}/providers/${resource}/${action}`;
+    await run([method, path, "--api-version", "1"]);
+    expect(requests()).toEqual([{ method, url: `https://management.azure.com${path}?api-version=1` }]);
+  });
+
+  it.each([
+    { location: OPERATION },
+    { location: OPERATION, "azure-asyncoperation": "http://management.azure.com/operations/other" },
+  ])("keeps a deployment's HTTP 201 and Location in raw output with headers %j", async (headers) => {
+    const body = deploymentRecord(DEPLOYMENT);
+    fetchMock.mockResolvedValueOnce(json(body, 201, headers));
+    const result = await run(["PUT", DEPLOYMENT, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(deploymentBody), "--raw"]);
+    expect(result).toMatchObject({ status: 201, operationUrl: OPERATION, body: JSON.stringify(body),
+      help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
+    expect(requests()).toEqual([{
+      method: "PUT", url: `https://management.azure.com${DEPLOYMENT}?api-version=${TRACKING_VERSION}`, body: deploymentBody,
+    }]);
+  });
+
+  it.each([
+    { "azure-asyncoperation": FLUX.operationUrl, location: OPERATION, "operation-location": FLUX.operationPath },
+    { "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:"), "operation-location": FLUX.operationPath },
+  ])("selects the first usable tracking URL from a Flux 202 with headers %j", async (headers) => {
+    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, headers));
+    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
+    expect(result).toMatchObject({ status: 202, id: FLUX.path, operationUrl: FLUX.operationUrl,
+      help: [expect.stringContaining(`az-axi op status '${FLUX.operationUrl}'`)] });
+    expect(requests()).toEqual([{
+      method: "PATCH", url: `https://management.azure.com${FLUX.path}?api-version=${TRACKING_VERSION}`, body: FLUX.body,
+    }]);
+  });
+
+  it("uses the effective request URL version for a raw Flux DELETE", async () => {
+    const path = `${FLUX.path}?api-version=${TRACKING_VERSION}`;
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202, headers: {
+      "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:").replace("/fluxConfigurations/config1/", "/extensions/ClusterMonitor/"),
+      "operation-location": FLUX.operationPath,
+    } }));
+    const result = await run(["DELETE", path, "--api-version", "1", "--raw"]);
+    expect(result).toMatchObject({ status: 202, body: "", operationUrl: FLUX.operationUrl,
+      help: [expect.stringContaining(`az-axi op status '${FLUX.operationUrl}'`)] });
+    expect(requests()).toEqual([{ method: "DELETE", url: `https://management.azure.com${path}` }]);
+  });
+
+  it.each([
+    { "azure-asyncoperation": "http://management.azure.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": "https://[malformed" },
+    { "azure-asyncoperation": "https://example.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": "https://management.azure.com/operations/op1" },
+    { "operation-location": "https://management.azure.com/operations/op1" },
+    { "operation-location": "operations/op1?api-version=1" },
+    { "operation-location": "//management.azure.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+    { location: `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+  ])("omits tracking for unusable headers %j", async (headers) => {
+    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, headers));
+    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
+    expect(result).toMatchObject({ status: 202, id: FLUX.path });
+    expect(result).not.toHaveProperty("operationUrl");
+    expect(result).not.toHaveProperty("help");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("returns the HTTP status for a synchronous 201 without a tracking URL", async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: TARGET, name: "rg-demo", location: "eastus", properties: { provisioningState: "Succeeded" } }, 201));
+    const result = await run(["PUT", TARGET, "--api-version", "2021-04-01", "--body", '{"location":"eastus"}']);
+    expect(result).toMatchObject({ status: 201, name: "rg-demo" });
+    expect(result).not.toHaveProperty("operationUrl");
+  });
+
+  it.each([{ flags: [] }, { flags: ["--raw"] }])("omits write metadata from a read-only what-if query with $flags", async ({ flags }) => {
+    const path = `${TARGET}/providers/Microsoft.Resources/deployments/demo/whatIf`;
+    vi.stubEnv("AZ_AXI_READ_ONLY", "1");
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202, headers: { location: OPERATION } }));
+    const result = await run(["POST", path, "--api-version", "1", "--if-match", '"old"', ...flags]);
+    expect(result).toEqual({ status: 202, body: flags.length ? "" : undefined });
+    expect(requests()).toEqual([{ method: "POST", url: `https://management.azure.com${path}?api-version=1` }]);
+  });
+
+  it("ignores If-Match on GET and preserves the existing record shape", async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: "Ready" }));
+    expect(await run(["GET", TARGET, "--api-version", "1", "--if-match", '"old"'])).toEqual({ status: "Ready" });
+    expect(requests()).toEqual([{ method: "GET", url: `https://management.azure.com${TARGET}?api-version=1` }]);
+  });
+
+  it.each(["1", "true", "TRUE"])("refuses every write method before any fetch when AZ_AXI_READ_ONLY=%s", async (value) => {
+    vi.stubEnv("AZ_AXI_READ_ONLY", value);
+    for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
+      await expect(run([method, TARGET, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    await run(["GET", TARGET, "--api-version", "1"]);
+    expect(requests()).toEqual([{ method: "GET", url: `https://management.azure.com${TARGET}?api-version=1` }]);
+  });
+
+  it.each(["0", "false"])("sends writes when AZ_AXI_READ_ONLY=%s", async (value) => {
+    vi.stubEnv("AZ_AXI_READ_ONLY", value);
+    await run(["PATCH", TARGET, "--api-version", "1", "--body", "{}"]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["Microsoft.ContainerRegistry/registries/registry1", "regenerateCredential"],
+    ["Microsoft.ContainerRegistry/registries/registry1", "generateCredentials"],
+    ["Microsoft.OperationalInsights/workspaces/workspace1", "sharedKeys"],
+    ["Microsoft.OperationalInsights/workspaces/workspace1", "regenerateSharedKey"],
+    ["Microsoft.DocumentDB/databaseAccounts/account1", "readonlykeys"],
+    ["Microsoft.Logic/workflows/workflow1/triggers/manual", "listCallbackUrl"],
+    ["Microsoft.Compute/virtualMachines/vm1", "retrieveBootDiagnosticsData"],
+    ["Microsoft.Web/sites/app1", "publishxml"],
+    ["Microsoft.Web/sites/app1/slots/slot1", "publishxml"],
+    ["Microsoft.ContainerService/managedClusters/cluster1", "listClusterAdminCredential"],
+    ["Microsoft.ContainerService/managedClusters/cluster1/accessProfiles/clusterUser", "listCredential"],
+    ["Microsoft.Search/searchServices/search1", "listAdminKeys"],
+    ["Microsoft.Search/searchServices/search1/createQueryKey", "key1"],
+    ["Microsoft.Storage/storageAccounts/account1", "listAccountSas"],
+    ["Microsoft.Storage/storageAccounts/account1", "listServiceSas"],
+    ["Microsoft.Storage/storageAccounts/account1/localUsers/user1", "regeneratePassword"],
+    ["Microsoft.Storage/storageAccounts/account1", "regenerateKey"],
+    ["Microsoft.ServiceBus/namespaces/bus1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.ServiceBus/namespaces/bus1/queues/queue1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.ServiceBus/namespaces/bus1/topics/topic1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.EventHub/namespaces/hub1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.EventHub/namespaces/hub1/eventhubs/events1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.Relay/namespaces/relay1/hybridConnections/conn1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.Relay/namespaces/relay1/wcfRelays/relay2/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.Relay/namespaces/relay1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.Cache/Redis/cache1", "regenerateKey"],
+    ["Microsoft.Cache/redisEnterprise/cache1/databases/default", "regenerateKey"],
+    ["Microsoft.CognitiveServices/accounts/account1", "regenerateKey"],
+    ["Microsoft.EventGrid/domains/domain1", "regenerateKey"],
+    ["Microsoft.EventGrid/topics/topic1", "regenerateKey"],
+    ["Microsoft.Maps/accounts/account1", "regenerateKey"],
+    ["Microsoft.EventGrid/namespaces/namespace1", "regenerateKey"],
+    ["Microsoft.EventGrid/namespaces/namespace1/topics/topic1", "regenerateKey"],
+    ["Microsoft.EventGrid/partnerNamespaces/partner1", "regenerateKey"],
+    ["Microsoft.Batch/batchAccounts/batch1", "regenerateKeys"],
+    ["Microsoft.Communication/communicationServices/comms1", "regenerateKey"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "listAuthKeys"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "regenerateAuthKey"],
+    ["Microsoft.Synapse/workspaces/workspace1/integrationRuntimes/runtime1", "listAuthKeys"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "getConnectionInfo"],
+    ["Microsoft.Synapse/workspaces/workspace1/integrationRuntimes/runtime1", "getConnectionInfo"],
+    ["Microsoft.DocumentDB/databaseAccounts/account1", "regenerateKey"],
+    ["Microsoft.NotificationHubs/namespaces/notify1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1/authorizationRules/rule1", "regenerateKeys"],
+    ["Microsoft.SignalRService/signalR/service1", "regenerateKey"],
+    ["Microsoft.SignalRService/webPubSub/service1", "regenerateKey"],
+    ["Microsoft.Web/sites/app1/config/appsettings", "list"],
+    ["Microsoft.Web/sites/app1/config/connectionstrings", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/appsettings", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/connectionstrings", "list"],
+    ["Microsoft.Web/sites/app1/config/publishingcredentials", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/publishingcredentials", "list"],
+    ["Microsoft.Web/sites/app1/config/azurestorageaccounts", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/azurestorageaccounts", "list"],
+    ["Microsoft.Web/sites/app1/config/authsettings", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/authsettings", "list"],
+    ["Microsoft.Web/sites/app1/config/backup", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/backup", "list"],
+    ["Microsoft.Web/sites/app1/backups/1", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/backups/1", "list"],
+    ["Microsoft.Web/sites/app1/functions/work/keys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/slots/staging/functions/work/keys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/host/default/functionKeys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/slots/staging/host/default/systemKeys", "key1", "PUT"],
+    ["Microsoft.AppConfiguration/configurationStores/store1", "regenerateKey"],
+    ["Microsoft.ApiManagement/service/apim1/namedValues/value1", "listValue"],
+    ["Microsoft.ApiManagement/service/apim1/workspaces/workspace1/namedValues/value1", "listValue"],
+    ["Microsoft.NotificationHubs/namespaces/notify1", "pnsCredentials"],
+    ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1", "pnsCredentials"],
+    ["Microsoft.Compute/disks/disk1", "beginGetAccess"],
+    ["Microsoft.Compute/snapshots/snapshot1", "beginGetAccess"],
+  ])("never sends the credential action %s/%s", async (resource, action, method = "POST") => {
+    vi.stubEnv("AZ_AXI_ARM_TOKEN", undefined);
+    const representations = [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`];
+    for (const representation of representations) {
       for (const suffix of ["", "/", "?api-version=1", "/?api-version=1"]) {
         const path = `${TARGET}/providers/${resource}/${representation}${suffix}`;
         for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-          for (const flags of [[], ["--execute", "--confirm", resource.split("/").at(-1)!]]) {
-            await expect(run(["POST", target, "--api-version", "1",
-              ...(body === undefined ? [] : ["--body", JSON.stringify(body)]), ...flags]))
-              .rejects.toMatchObject({ code: "READ_ONLY" });
-            expect(send).not.toHaveBeenCalled();
-            expect(log).not.toHaveBeenCalled();
-            expect(identityOf).not.toHaveBeenCalled();
-          }
+          await expect(run([method, target, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
         }
       }
     }
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["virtualMachines/vm1", "redeploy"],
-    ["virtualMachineScaleSets/scale1", "redeploy"],
-    ["virtualMachineScaleSets/scale1/virtualMachines/0", "redeploy"],
-    ["virtualMachineScaleSets/scale1", "reimageall"],
-    ["virtualMachineScaleSets/scale1/virtualMachines/0", "reimageall"],
-    ["virtualMachines/vm1", "simulateEviction"],
-    ["virtualMachineScaleSets/scale1/virtualMachines/0", "simulateEviction"],
-  ])("requires confirmation for Compute %s/%s", async (resource, action) => {
-    const name = resource.split("/").at(-1)!;
-    for (const representation of [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`]) {
-      for (const suffix of ["", "/", "?api-version=1", "/?api-version=1"]) {
-        const path = `${TARGET}/providers/Microsoft.Compute/${resource}/${representation}${suffix}`;
-        for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-          send.mockReset().mockResolvedValueOnce(response({}, 200, { etag: '"fresh"' })).mockResolvedValueOnce(response({}, 204));
-          log.mockReset();
-          const argv = ["POST", target, "--api-version", "1", "--body", "{}"];
-          const preview = await run(argv);
-          expect(preview).toMatchObject({ dryRun: true, class: "destructive" });
-          expect(preview.help).toContainEqual(expect.stringContaining(`--confirm ${name}`));
-          for (const confirm of [undefined, "wrong", action]) {
-            await expect(run([...argv, "--execute", ...(confirm === undefined ? [] : ["--confirm", confirm])]))
-              .rejects.toMatchObject({ code: confirm === undefined ? "CONFIRM_REQUIRED" : "CONFIRM_MISMATCH" });
-          }
-          expect(send).not.toHaveBeenCalled();
-          expect(log).not.toHaveBeenCalled();
-          expect(await run([...argv, "--execute", "--confirm", name])).toMatchObject({ result: "done", status: 204 });
-          expect(send.mock.calls.map((call) => call[1].method ?? "GET")).toEqual(["GET", "POST"]);
-          expect(send.mock.calls[1]?.[1]).toMatchObject({ execute: true, confirm: name, ifMatch: '"fresh"', body: {} });
-          expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ class: "destructive", method: "POST" }));
-        }
-      }
+    ["sites/app1", "appsettings"], ["sites/app1", "connectionstrings"],
+    ["sites/app1/slots/staging", "appsettings"], ["sites/app1/slots/staging", "connectionstrings"],
+  ])("keeps App Service PUT to %s/config/%s writable", async (site, kind) => {
+    const path = `${TARGET}/providers/Microsoft.Web/${site}/config/${kind}`;
+    await run(["PUT", path, "--api-version", "1", "--body", '{"properties":{}}']);
+    expect(requests()).toEqual([{ method: "PUT", url: `https://management.azure.com${path}?api-version=1`, body: { properties: {} } }]);
+  });
+
+  it.each([["graph", "/v1.0/users/user1"], ["logs", "/v1/workspaces/w1"]])("keeps %s writes blocked", async (resource, path) => {
+    for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
+      await expect(run([method, path, "--resource", resource, "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
     }
-  });
-
-  it.each(["", "/slots/slot1"])("never previews or executes App Service publishxml%s", async (suffix) => {
-    for (const action of ["publishxml", "PUBLISHXML", "%70ublishxml/?api-version=1"]) {
-      const path = `${TARGET}/providers/Microsoft.Web/sites/app1${suffix}/${action}`;
-      for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-        for (const flags of [[], ["--execute", "--confirm", suffix ? "slot1" : "app1"]]) {
-          await expect(run(["POST", target, "--api-version", "1", ...flags])).rejects.toMatchObject({ code: "READ_ONLY" });
-          expect(send).not.toHaveBeenCalled();
-          expect(log).not.toHaveBeenCalled();
-        }
-      }
-    }
-  });
-
-  it.each(["subscriptions/client1", "tenant/access", "tenant/gitAccess"])("requires confirmation for API Management %s key rotation", async (suffix) => {
-    const name = suffix.split("/").at(-1)!;
-    for (const action of ["regeneratePrimaryKey", "regenerateSecondaryKey"]) {
-      for (const representation of [action, action.toUpperCase(), `%72${action.slice(1)}/?api-version=1`]) {
-        const path = `${TARGET}/providers/Microsoft.ApiManagement/service/apim1/${suffix}/${representation}`;
-        for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-          send.mockReset().mockResolvedValueOnce(response({}, 200, { etag: '"fresh"' })).mockResolvedValueOnce(response({}, 204));
-          log.mockReset();
-          const argv = ["POST", target, "--api-version", "1"];
-          const preview = await run(argv);
-          expect(preview).toMatchObject({ dryRun: true, class: "destructive" });
-          expect(preview.help).toContainEqual(expect.stringContaining(`--confirm ${name}`));
-          for (const confirm of [undefined, "wrong", action]) {
-            await expect(run([...argv, "--execute", ...(confirm === undefined ? [] : ["--confirm", confirm])]))
-              .rejects.toMatchObject({ code: confirm === undefined ? "CONFIRM_REQUIRED" : "CONFIRM_MISMATCH" });
-          }
-          expect(send).not.toHaveBeenCalled();
-          expect(log).not.toHaveBeenCalled();
-          expect(await run([...argv, "--execute", "--confirm", name])).toMatchObject({ result: "done", status: 204 });
-          expect(send.mock.calls.map((call) => call[1].method ?? "GET")).toEqual(["GET", "POST"]);
-          expect(send.mock.calls[1]?.[1]).toMatchObject({ execute: true, confirm: name, ifMatch: '"fresh"' });
-          expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ class: "destructive", method: "POST" }));
-        }
-      }
-    }
-  });
-
-  it.each(["delete", "DELETE", "%64elete/?api-version=1"])("requires VMSS confirmation for POST %s", async (action) => {
-    const path = `${TARGET}/providers/Microsoft.Compute/virtualMachineScaleSets/scale1/${action}`;
-    const argv = ["POST", path, "--api-version", "1", "--body", '{"instanceIds":["0"]}'];
-    const preview = await run(argv);
-    expect(preview).toMatchObject({ dryRun: true, class: "destructive" });
-    expect(preview.help).toContainEqual(expect.stringContaining("--confirm scale1"));
-    expect(send).not.toHaveBeenCalled();
-    for (const confirm of [undefined, "wrong", "delete"]) {
-      await expect(run([...argv, "--execute", ...(confirm === undefined ? [] : ["--confirm", confirm])]))
-        .rejects.toMatchObject({ code: confirm === undefined ? "CONFIRM_REQUIRED" : "CONFIRM_MISMATCH" });
-      expect(send).not.toHaveBeenCalled();
-      expect(log).not.toHaveBeenCalled();
-    }
-    send.mockResolvedValueOnce(response());
-    expect(await run([...argv, "--execute", "--confirm", "scale1"])).toMatchObject({ result: "done" });
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ method: "POST", execute: true, confirm: "scale1", body: { instanceIds: ["0"] } });
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ class: "destructive", method: "POST" }));
-  });
-
-  it.each([
-    ["", "listClusterAdminCredential"], ["", "listClusterUserCredential"],
-    ["", "listClusterMonitoringUserCredential"], ["/accessProfiles/clusterUser", "listCredential"],
-    ["/accessProfiles/clusterAdmin", "listCredential"],
-  ])("never previews or executes AKS %s/%s", async (suffix, action) => {
-    for (const representation of [action, action.toUpperCase(), `%6C${action.slice(1)}/?api-version=1`]) {
-      const path = `${TARGET}/providers/Microsoft.ContainerService/managedClusters/cluster1${suffix}/${representation}`;
-      for (const flags of [[], ["--execute", "--confirm", "cluster1"]]) {
-        await expect(run(["POST", path, "--api-version", "1", ...flags])).rejects.toMatchObject({ code: "READ_ONLY" });
-        expect(send).not.toHaveBeenCalled();
-        expect(log).not.toHaveBeenCalled();
-      }
-    }
-  });
-
-  it.each([
-    ["listAdminKeys", ""], ["listQueryKeys", ""], ["createQueryKey", "/key1"],
-    ["regenerateAdminKey", "/primary"], ["regenerateAdminKey", "/secondary"],
-  ])("never previews or executes Search %s%s", async (action, parameter) => {
-    for (const representation of [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`]) {
-      const path = `${TARGET}/providers/Microsoft.Search/searchServices/search1/${representation}${parameter}/?api-version=1`;
-      for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-        for (const flags of [[], ["--execute", "--confirm", "search1"]]) {
-          await expect(run(["POST", target, ...flags])).rejects.toMatchObject({ code: "READ_ONLY" });
-          expect(send).not.toHaveBeenCalled();
-          expect(log).not.toHaveBeenCalled();
-        }
-      }
-    }
-  });
-
-  it.each([
-    ["", "listAccountSas", { signedServices: "b", signedResourceTypes: "o", signedPermission: "r", signedExpiry: "2026-10-03T00:00:00Z" }],
-    ["", "listServiceSas", { canonicalizedResource: "/blob/account1/container1", signedResource: "c", signedPermission: "r", signedExpiry: "2026-10-03T00:00:00Z" }],
-    ["/localUsers/user1", "regeneratePassword", undefined],
-  ] as const)("blocks Storage %s/%s in preview and execution", async (suffix, action, body) => {
-    const root = `${TARGET}/providers/Microsoft.Storage/storageAccounts/account1${suffix}`;
-    for (const representation of [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}/?api-version=1`]) {
-      const path = `${root}/${representation}`;
-      for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-        for (const flags of [[], ["--execute", "--confirm", suffix ? "user1" : "account1"]]) {
-          await expect(run(["POST", target, "--api-version", "1",
-            ...(body === undefined ? [] : ["--body", JSON.stringify(body)]), ...flags]))
-            .rejects.toMatchObject({ code: "READ_ONLY" });
-          expect(send).not.toHaveBeenCalled();
-          expect(log).not.toHaveBeenCalled();
-        }
-      }
-    }
-  });
-
-  it.each([200, 201, 204])("finishes a synchronous %s write with trace metadata and GET help", async (status) => {
-    send.mockResolvedValueOnce(response({}, status));
-    const result = await execute(["--if-match", '"reviewed"']);
-    expect(result).toMatchObject({ result: "done", status, target: expect.any(String),
-      requestId: "req-write", correlationId: "corr-write", durationSec: expect.any(Number) });
-    expect(send.mock.calls.map((call) => call[1].method ?? "GET")).toEqual(["GET", "PATCH"]);
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ ifMatch: '"reviewed"', execute: true, body: { tags: { env: "prod" } } });
-    expect(result.protection).toBeUndefined();
-    expect(result.help).toEqual([expect.stringContaining(`az-axi api GET '${TARGET}?api-version=1'`)]);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      profile: "writer", identity: "token (identity unavailable)", class: "write", method: "PATCH",
-      url: `https://management.azure.com${TARGET}?api-version=1`, requestId: "req-write",
-      correlationId: "corr-write", httpStatus: status, outcome: "success",
-    }));
-    expect(log.mock.calls[0]?.[0]).not.toHaveProperty("body");
-    expect(log.mock.calls[0]?.[0]).not.toHaveProperty("headers");
-  });
-
-  it.each([
-    [{ etag: '"fresh"' }, '"fresh"'], [{}, '"body-etag"'],
-  ])("uses the fresh ETag without reviewed protection (%j)", async (headers, etag) => {
-    send.mockReset().mockResolvedValueOnce(response({ tags: {}, etag: '"body-etag"' }, 200, headers))
-      .mockResolvedValueOnce(response());
-    const result = await execute();
-    expect(send.mock.calls[1]?.[1].ifMatch).toBe(etag);
-    expect(result.protection).toBe("review-to-execute protection was not used");
-  });
-
-  it("creates a missing PUT resource without inventing an ETag", async () => {
-    send.mockReset().mockRejectedValueOnce(new AxiError("gone", "NOT_FOUND", []))
-      .mockResolvedValueOnce(response({}, 201));
-    expect(await execute([], "PUT")).toMatchObject({ result: "done", status: 201 });
-    expect(send.mock.calls[1]?.[1].ifMatch).toBeUndefined();
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it("logs the account identity for az authentication", async () => {
-    profile.auth = "az";
-    send.mockResolvedValueOnce(response());
-    await execute();
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ identity: "analyst@contoso.com" }));
-  });
-
-  it.each(["prod", "dev"])("previews and executes tag removals with env=%s", async (env) => {
-    const current = response({ tags: { env: "prod", team: "billing" } });
-    const body = JSON.stringify({ tags: { env } });
-    send.mockReset().mockResolvedValueOnce(current);
-    const preview = await run(["PATCH", TARGET, "--api-version", "1", "--body", body]);
-    expect(preview.noop).toBeUndefined();
-    expect(preview.changes).toContainEqual({ path: "tags.team", from: "billing", to: undefined });
-    send.mockReset().mockResolvedValueOnce(current).mockResolvedValueOnce(response());
-    expect(await execute([], "PATCH", body)).toMatchObject({ result: "done" });
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ method: "PATCH", body: { tags: { env } } });
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it.each([undefined, '"reviewed"'])("executes validation with an absent deployment and ETag %s", async (ifMatch) => {
-    const path = `${TARGET}/providers/Microsoft.Resources/deployments/new-deployment/validate`;
-    send.mockReset().mockRejectedValueOnce(new ApiRequestError(new AxiError("gone", "NOT_FOUND", []), 404))
-      .mockResolvedValueOnce(response());
-    expect(await run(["POST", path, "--api-version", "1", "--body", "{}", "--execute",
-      ...(ifMatch === undefined ? [] : ["--if-match", ifMatch])])).toMatchObject({ result: "done" });
-    expect(send.mock.calls[0]?.[1].path).toBe(`https://management.azure.com${path.slice(0, path.lastIndexOf("/"))}?api-version=1`);
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ method: "POST", execute: true, ifMatch });
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it("executes a confirmed destructive POST after a parent 404", async () => {
-    send.mockReset().mockRejectedValueOnce(new AxiError("gone", "NOT_FOUND", []))
-      .mockResolvedValueOnce(response());
-    expect(await run(["POST", `${TARGET}/restart`, "--api-version", "1", "--execute", "--confirm", "rg-demo"]))
-      .toMatchObject({ result: "done" });
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ execute: true, confirm: "rg-demo", ifMatch: undefined });
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it.each(["PUT", "PATCH", "DELETE"])("skips a %s no-op with no write and no log", async (method) => {
-    send.mockReset();
-    if (method === "DELETE") send.mockRejectedValueOnce(new AxiError("gone", "NOT_FOUND", []));
-    else send.mockResolvedValueOnce(response({ tags: { env: "prod" } }));
-    expect(await execute(["--confirm", "rg-demo"], method)).toMatchObject({ result: "already in desired state (no-op)" });
-    expect(send).toHaveBeenCalledOnce();
-    expect(send.mock.calls[0]?.[1].method ?? "GET").toBe("GET");
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it("compares secret values before redaction when checking a no-op", async () => {
-    send.mockReset().mockResolvedValueOnce(response({ password: "before" })).mockResolvedValueOnce(response());
-    await execute([], "PATCH", '{"password":"after"}');
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  it.each(["PATCH", "POST"])("does not send or log %s after a failed state read", async (method) => {
-    for (const code of ["FORBIDDEN", "AUTH_REQUIRED", "NETWORK_ERROR"]) {
-      send.mockReset().mockRejectedValueOnce(new AxiError("denied", code, []));
-      await expect(execute([], method)).rejects.toMatchObject({ code });
-      expect(send).toHaveBeenCalledOnce();
-    }
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it.each([201, 202, 429, 503])("reports and audits received HTTP %s metadata on a body failure", async (status) => {
-    send.mockRejectedValueOnce(new ApiRequestError(new AxiError("body interrupted", "NETWORK_ERROR", []), status, "req-body", "corr-body"));
-    await expect(execute()).rejects.toMatchObject({ code: "NETWORK_ERROR",
-      output: { result: "failed", status, requestId: "req-body", correlationId: "corr-body" } });
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ httpStatus: status,
-      requestId: "req-body", correlationId: "corr-body", outcome: "NETWORK_ERROR" }));
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  it.each(["PRECONDITION_FAILED", "CONFLICT", "NETWORK_ERROR"])("logs the %s write failure once", async (code) => {
-    const status = code === "PRECONDITION_FAILED" ? 412 : code === "CONFLICT" ? 409 : 0;
-    send.mockRejectedValueOnce(new ApiRequestError(new AxiError("failed", code, ["re-run the dry run"]), status, "req-fail", "corr-fail"));
-    await expect(execute(["--if-match", '"reviewed"'])).rejects.toMatchObject({ code });
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ httpStatus: status,
-      outcome: code, requestId: "req-fail", correlationId: "corr-fail" }));
-  });
-
-  it.each(["PUT", "PATCH", "POST", "DELETE"])("keeps default profiles and the env override closed for %s", async (method) => {
-    profile.allowWrites = false;
-    await expect(execute(["--confirm", "rg-demo"], method)).rejects.toMatchObject({ code: "WRITES_DISABLED" });
-    profile.allowWrites = true;
-    vi.stubEnv("AZ_AXI_READ_ONLY", "1");
-    await expect(execute(["--confirm", "rg-demo"], method)).rejects.toMatchObject({ code: "WRITES_DISABLED" });
-    expect(send).not.toHaveBeenCalled();
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it.each([[[]], [["--confirm", "wrong"]]])("blocks destructive execution before reading or logging (%j)", async (flags) => {
-    await expect(execute(flags, "DELETE")).rejects.toMatchObject({ code: flags.length ? "CONFIRM_MISMATCH" : "CONFIRM_REQUIRED" });
-    expect(send).not.toHaveBeenCalled();
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it("uses the parent's fresh ETag for a destructive POST action", async () => {
-    send.mockResolvedValueOnce(response());
-    expect(await run(["POST", `${TARGET}/restart/`, "--api-version", "1", "--execute", "--confirm", "rg-demo"]))
-      .toMatchObject({ result: "done", help: [expect.stringContaining(`az-axi api GET '${TARGET}?api-version=1'`)] });
-    expect(send.mock.calls[0]?.[1].path).toBe(`https://management.azure.com${TARGET}?api-version=1`);
-    expect(send.mock.calls[1]?.[1]).toMatchObject({ method: "POST", ifMatch: '"fresh"', confirm: "rg-demo" });
-  });
-
-  it("never logs a dry run", async () => {
-    const result = await run(["PATCH", TARGET, "--api-version", "1", "--body", '{"tags":{}}']);
-    expect(result.dryRun).toBe(true);
-    expect(send).toHaveBeenCalledOnce();
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it("reports audit failure after the write without retrying it", async () => {
-    send.mockResolvedValueOnce(response());
-    log.mockImplementationOnce(() => { throw new Error("permission denied"); });
-    await expect(execute()).rejects.toMatchObject({ code: "API_ERROR",
-      message: "write outcome: success; could not append the write log",
-      output: expect.objectContaining({ result: "write log failed", status: 200, requestId: "req-write" }) });
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it.each(["--if-match", "--timeout"])("rejects a missing %s value without sending", async (flag) => {
-    await expect(execute([flag])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    expect(send).not.toHaveBeenCalled();
-  });
-});
-
-describe("API asynchronous execution through the merged poller", () => {
-  it.each([201, 202])("polls Azure-AsyncOperation on %s and preserves the write's IDs in the log", async (status) => {
-    send.mockResolvedValueOnce(response({}, status, { "azure-asyncoperation": OPERATION, location: "https://management.azure.com/unused?api-version=1" }))
-      .mockResolvedValueOnce(response({ status: "Succeeded" }));
-    expect(await execute()).toMatchObject({ result: "done", status });
-    expect(send.mock.calls[2]?.[1].path).toBe(OPERATION);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ httpStatus: status, outcome: "success", requestId: "req-write" }));
-  });
-
-  it("polls Location until it stops returning 202", async () => {
-    send.mockResolvedValueOnce(response({}, 202, { location: OPERATION }))
-      .mockResolvedValueOnce(response({}, 202, { "retry-after": "0" })).mockResolvedValueOnce(response({}, 204));
-    expect(await execute()).toMatchObject({ result: "done" });
-    expect(send).toHaveBeenCalledTimes(4);
-    expect(log).toHaveBeenCalledOnce();
-  });
-
-  it.each(["Failed", "Canceled"])("reports and logs an LRO %s outcome", async (status) => {
-    send.mockResolvedValueOnce(response({}, 202, { "azure-asyncoperation": OPERATION }))
-      .mockResolvedValueOnce(response({ status, error: { code: "SyntheticFailure", message: "test failure" } }));
-    await expect(execute()).rejects.toMatchObject({ code: "OPERATION_FAILED", suggestions: expect.arrayContaining(["test failure"]) });
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "OPERATION_FAILED", httpStatus: 202 }));
-  });
-
-  it("reports timeout with a resume command and logs the accepted write", async () => {
-    vi.useFakeTimers();
-    send.mockResolvedValueOnce(response({}, 202, { location: OPERATION, "retry-after": "10" }));
-    const pending = expect(execute(["--timeout", "1"])).rejects.toMatchObject({
-      code: "OPERATION_TIMEOUT", suggestions: expect.arrayContaining([expect.stringContaining("az-axi op status")]),
-    });
-    await vi.advanceTimersByTimeAsync(1000);
-    await pending;
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "OPERATION_TIMEOUT", httpStatus: 202 }));
-  });
-
-  it("returns immediately with --no-wait and no poll", async () => {
-    send.mockResolvedValueOnce(response({}, 202, { "azure-asyncoperation": OPERATION }));
-    expect(await execute(["--no-wait"])).toMatchObject({ result: "operation accepted", operationUrl: OPERATION,
-      help: expect.arrayContaining([expect.stringContaining("az-axi op status")]) });
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "success", httpStatus: 202 }));
-  });
-
-  it("logs a missing operation URL as an error instead of claiming completion", async () => {
-    send.mockResolvedValueOnce(response({}, 202));
-    await expect(execute()).rejects.toMatchObject({ code: "API_ERROR" });
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "API_ERROR" }));
-  });
-
-  it.each([201, 202])("preserves operation monitoring when logging an accepted %s write fails", async (status) => {
-    send.mockResolvedValueOnce(response({}, status, { location: OPERATION }));
-    log.mockImplementationOnce(() => { throw new Error("log unavailable"); });
-    await expect(execute(["--no-wait"])).rejects.toMatchObject({
-      output: { result: "write log failed", status, operationUrl: OPERATION },
-      suggestions: expect.arrayContaining([expect.stringContaining("az-axi op status")]),
-    });
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  it("refuses an unsafe operation URL even with --no-wait and audits the accepted write", async () => {
-    send.mockResolvedValueOnce(response({}, 202, { location: "https://untrusted.example.com/operation" }));
-    await expect(execute(["--no-wait"])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "VALIDATION_ERROR" }));
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,25 +1,16 @@
 import { readFileSync } from "node:fs";
 import { AxiError } from "axi-sdk-js";
 import { assertKnownFlags, flagBool, flagList, flagNumber, flagString, flagText, parseArgs } from "../lib/args.js";
-import { buildUrl, sendRequest } from "../lib/client.js";
+import { buildUrl, sendPassthroughRequest, type ApiResponse } from "../lib/client.js";
 import { profileFromArgs } from "../lib/context.js";
-import { dryRun } from "../lib/dryRun.js";
-import { executeWrite } from "../lib/execute.js";
-import { parseTimeoutFlag } from "../lib/lro.js";
+import { assertOperationUrl, LRO_HOST, operationUrls, opStatusCommand } from "../lib/lro.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 import { readStdinIfPiped } from "../lib/stdin.js";
 import { countLine, pickFields, truncate } from "../lib/format.js";
-import { enforceGates } from "../lib/gates.js";
-import { assertReadOnlyBoundary, classifyRequest } from "../lib/policy.js";
+import { classifyRequest } from "../lib/policy.js";
 import { commandFlags, commandMeta } from "../lib/registry.js";
-import type { Resource } from "../lib/config.js";
+import type { Resource, ResolvedProfile } from "../lib/config.js";
 
-/**
- * Escape hatch for any read or query request (PLAN.md Section 6.11). Reads and
- * queries are served directly; writes and destructive requests go through the
- * gate order (Section 6.13.2) and return the dry run (Section 6.13.3) or,
- * with --execute, the execute flow (Section 6.13.4).
- */
 export const meta = commandMeta("api");
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -69,6 +60,31 @@ function truncateDeep(value: unknown, full: boolean): unknown {
     return out;
   }
   return value;
+}
+
+function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile, requestUrl: URL) {
+  const urls = operationUrls(response);
+  const candidates = [
+    [urls.asyncOperationUrl, false],
+    [urls.locationUrl, false],
+    [response.headers["operation-location"], true],
+  ] as const;
+  for (const [candidate, allowsRootedPath] of candidates) {
+    if (!candidate) continue;
+    const rooted = allowsRootedPath && /^\/(?![/\\\t\r\n])/.test(candidate);
+    const path = rooted ? `https://${LRO_HOST}${candidate}` : candidate;
+    try {
+      const validated = buildUrl({
+        path: assertOperationUrl(path),
+        apiVersion: rooted ? requestUrl.searchParams.get("api-version") ?? undefined : undefined,
+      });
+      const operationUrl = rooted ? validated : candidate;
+      return { operationUrl, help: [`\`${opStatusCommand(operationUrl, profile)}\``] };
+    } catch (error) {
+      if (!(error instanceof AxiError && error.code === "VALIDATION_ERROR")) throw error;
+    }
+  }
+  return undefined;
 }
 
 export async function run(argv: string[]): Promise<Record<string, unknown>> {
@@ -165,62 +181,28 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   }
 
   const profile = profileFromArgs(args);
-  const execute = flagBool(args, "execute");
-  const confirm = flagString(args, "confirm") || undefined;
-  const ifMatch = flagText(args, "if-match");
-  const timeoutMs = parseTimeoutFlag(flagText(args, "timeout"));
-  const noWait = flagBool(args, "no-wait");
-  const selectors = ["profile", "tenant", "subscription", "management-group", "config"]
-    .map((name) => {
-      const value = flagString(args, name);
-      return value === undefined ? undefined : formatFlagValue(name, value);
-    })
-    .filter((part): part is string => part !== undefined)
-    .join(" ");
+  const url = buildUrl({ resource, path, query, apiVersion });
+  const requestUrl = new URL(url);
+  const cls = classifyRequest({ resource, method, path: requestUrl.pathname });
+  const isWrite = resource === "arm" && (cls === "write" || cls === "destructive");
 
-  // Every request is classified and gated here; the command never decides itself.
-  const url = new URL(buildUrl({ resource, path: path as string, query, apiVersion }));
-  const shape = { resource, method, path: url.pathname };
-  const cls = classifyRequest(shape);
-  assertReadOnlyBoundary(shape, cls);
-  if (cls === "write" || cls === "destructive") {
-    if (enforceGates(profile, shape, cls, { execute, confirm })) {
-      return executeWrite({ profile, method, path: url.toString(), cls, body, ifMatch, confirm,
-        selectors, timeoutMs, noWait });
-    }
-    return dryRun({
-      profile,
-      resource,
-      method,
-      path: `${url.pathname}${url.search}`,
-      cls,
-      body,
-      bodyRaw,
-      bodyFile: bodyFile ?? (piped !== undefined ? "<body-file>" : undefined),
-      apiVersion,
-      query,
-      queryRaw: flagString(args, "query"),
-      selectors: selectors === "" ? undefined : selectors,
-      full,
-      ifMatch,
-    });
-  }
-
-  const first = await sendRequest<unknown>(profile, {
+  const first = await sendPassthroughRequest<unknown>(profile, {
     method,
     resource,
-    path,
-    query,
+    path: url,
     body,
-    apiVersion,
+    ifMatch: isWrite ? flagText(args, "if-match") : undefined,
     raw: rawFlag,
   });
+  const acceptedWrite = isWrite && (first.status === 201 || first.status === 202);
+  const operation = acceptedWrite ? operationFields(first, profile, requestUrl) : undefined;
 
   if (rawFlag || typeof first.body === "string") {
     const text = typeof first.body === "string" ? first.body : JSON.stringify(first.body);
     return {
       status: first.status,
       body: full ? text : truncate(text ?? "", STRING_TRUNCATE).text,
+      ...operation,
     };
   }
 
@@ -234,16 +216,18 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     return {
       status: first.status,
       ...(asRecord ? (truncateDeep(asRecord, full) as Record<string, unknown>) : { body: first.body }),
+      ...(isWrite ? { status: first.status } : {}),
+      ...operation,
     };
   }
 
   let rows: unknown[] = [...value];
   let nextLink: string | undefined =
     typeof asRecord?.["nextLink"] === "string" ? (asRecord?.["nextLink"] as string) : undefined;
-  if (all && nextLink) {
+  if (all && nextLink && !acceptedWrite) {
     for (let page = 1; page < MAX_PAGES && nextLink; page++) {
       const link: string = nextLink;
-      const pageBody = await sendRequest<{ value?: unknown[]; nextLink?: string }>(profile, {
+      const pageBody = await sendPassthroughRequest<{ value?: unknown[]; nextLink?: string }>(profile, {
         method: "GET",
         resource,
         path: link,
@@ -259,8 +243,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     ? pickFields(shaped as Array<Record<string, unknown>>, fields)
     : shaped;
 
-  const help: string[] = [];
-  if (nextLink && !all) {
+  const help: string[] = operation?.help ?? [];
+  if (nextLink && !all && !acceptedWrite) {
     help.push(
       morePagesHint({
         method,
@@ -272,7 +256,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
         bodyFile: bodyFile ?? (piped !== undefined ? "<body-file>" : undefined),
       }),
     );
-  } else if (nextLink) {
+  } else if (nextLink && !acceptedWrite) {
     help.push("More pages exist but paging stopped at the page cap");
   }
 
@@ -286,6 +270,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     status: first.status,
     count,
     value: picked,
+    ...(operation ? { operationUrl: operation.operationUrl } : {}),
     ...(help.length > 0 ? { help } : {}),
   };
 }

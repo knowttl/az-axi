@@ -45,7 +45,7 @@ See [credential storage protections](configuration.md#authentication).
 
 Native requests send selectors, query text and requested bodies to the selected Azure service over HTTPS.
 ACR reads exchange an Entra token for a pull-scoped registry token.
-The session hook stays local; normal CLI output goes to stdout and write audit metadata stays in the local log.
+The session hook stays local, normal CLI output goes to stdout, and named-write audit metadata stays in the local log.
 
 ### Permissions
 
@@ -93,16 +93,22 @@ Unknown versions, handlers and operations never become reads based on a verb or 
 
 ### Writes
 
-**Writes are disabled by default, including previews.**
+**Named write commands are disabled by default, including previews.**
 A human must hand-edit the intended profile with `"allowWrites": true` and a non-empty `subscriptions` list.
-Find the file with `az-axi config path`; no az-axi command enables writes, and invalid write configuration is rejected.
+Find the file with `az-axi config path`.
+Enabling named writes requires a valid profile edit outside az-axi.
+For direct ARM requests, see [REST passthrough writes](#rest-passthrough-writes).
 Writes are limited to ARM; Graph and Log Analytics support reads and reviewed queries only.
-Recognized credential-returning actions are blocked before authentication in both preview and execution modes.
+Recognized credential-returning actions are blocked before authentication on every path, including `api`.
+The classifier also treats POST actions as secret when the final path segment starts with `list`, `regenerate`, `generate`, `get`, `retrieve`, `rotate` or `reset` and ends with `key`, `secret`, `credential`, `password` or `token` (singular or plural), or `sas`, with letters, digits or underscores allowed between the prefix and suffix.
+This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`.
+ARM POST actions under an App Service site or slot whose final path segment is `list` are also treated as credential-returning.
+The policy classifies Azure Functions function and host key PUTs as secret and allows App Service app-settings and connection-string PUTs under the ordinary passthrough rules.
 The [request policy](../src/lib/policy.ts) owns classification and the secret/destructive action lists.
 
-For write or destructive requests, gates run in order:
+For named write or destructive commands, gates run in order:
 
-1. `AZ_AXI_READ_ONLY=1` blocks previews and execution.
+1. The [read-only override](configuration.md#environment-variables) blocks previews and execution.
 2. The profile must permit writes.
 3. The target must belong to a subscription in the profile's configured list; flags and environment cannot widen it, and tenant/management-group writes are blocked.
 4. Without `--execute`, return a dry run without sending a write.
@@ -111,7 +117,8 @@ For write or destructive requests, gates run in order:
 
 Grant the narrow RBAC permissions needed for each operation.
 Prefer PIM-eligible roles with temporary activation over standing Owner or Contributor access.
-For agents, use the [approval hook](#agent-approval-hook) and review the preview before approving execution; CLI flags themselves are supplied by the agent.
+For agents, use the [approval hook](#agent-approval-hook) and review the named command's preview before approving execution.
+The agent supplies the CLI flags.
 
 The following example previews a tag merge on a write-enabled profile:
 
@@ -145,20 +152,35 @@ A matching readback does not establish that no concurrent rule was overwritten.
 If readback fails after asynchronous acceptance, polling stops and the error retains the operation URL and status command.
 Concurrency checks require an isolated NSG; offline tests do not establish live race behavior.
 
-#### REST previews and execution
+#### REST passthrough writes
 
-Permitted `api` writes preview through current-state reads or deployment what-if, without sending the write itself.
-PUT/PATCH previews show field differences, with PUT omissions shown as removals; PATCH compares supplied fields, but a supplied `tags` object replaces the tag set.
-DELETE previews summarize the target and warn about detected resource/group locks or failed lock checks.
-Other POST previews show the body and execution command; pending deployment previews provide an operation-status command without an execute command.
-Bodies and hints are redacted, and `--full` expands shortened preview bodies.
-Replace placeholder body files in stdin/redacted execution hints with files containing the original JSON.
+`api` dispatches ARM writes directly with the supplied method, path and body, using the selected Azure identity's permissions.
+The write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling.
+`--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
+`--if-match <etag>` sends an `If-Match` header only for classified writes.
+If `api` reports `PRECONDITION_FAILED`, GET the resource again and review its current state and ETag before retrying.
+For a classified write with HTTP status 201 or 202, `api` returns `operationUrl` and an `op status` command if a response header yields a URL that passes `op status` validation.
+The command uses the first valid URL from `Azure-AsyncOperation`, `Location` or `Operation-Location`.
+An ARM-rooted `Operation-Location` path resolves against `https://management.azure.com` and inherits the effective request API version when the path has no `api-version`.
+Run `op status` separately to check progress.
+`api` reports `UNKNOWN_OUTCOME` for ambiguous transport failures and for HTTP 408 or 5xx write responses.
+Writes are never retried.
+
+The passthrough applies these access checks before authentication:
+
+1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
+   Recognized read-only POST queries remain available.
+2. Recognized credential-returning actions are refused with `READ_ONLY`.
+3. Writes to `--resource graph` or `--resource logs` are refused with `READ_ONLY`.
+
+Tokens are sent only to the selected resource's HTTPS host.
+
+#### Named write execution
 
 Execution re-reads current state or the parent of a POST action.
 Use the preview's `--if-match <etag>` for review-to-execute protection on APIs supporting conditional writes.
-Without it, a fresh read's ETag protects only the read-to-write interval when supported; generic `api` reports the missing review-to-execute protection.
-An unchanged PUT/PATCH or already-absent DELETE returns a no-op without a write or log entry.
-DELETE, recognized disruptive POSTs and PUT/PATCH on protected authorization types or NSG rules require destructive confirmation.
+Without it, a fresh read's ETag protects only the read-to-write interval when supported.
+An unchanged PUT or PATCH returns a no-op without a write or log entry.
 
 Async writes with HTTP 201/202 and an operation URL poll after immediate verification, preferring `Azure-AsyncOperation` over `Location`.
 `--timeout` sets a positive polling budget in seconds, default 600; it does not bound the initial read/write request.
@@ -166,12 +188,13 @@ Async writes with HTTP 201/202 and an operation URL poll after immediate verific
 HTTP 202 without an operation URL is an error because completion cannot be tracked.
 Outcomes include target, status, available request/correlation IDs, duration and verification guidance.
 
-Attempted dispatched writes, including failures, append JSON Lines metadata to `$XDG_STATE_HOME/az-axi/writes.log` (default `~/.local/state/az-axi/writes.log`), overridden by `AZ_AXI_WRITE_LOG`.
+Attempted dispatched named writes, including failures, append JSON Lines metadata to `$XDG_STATE_HOME/az-axi/writes.log` (default `~/.local/state/az-axi/writes.log`), overridden by `AZ_AXI_WRITE_LOG`.
 On Windows the default is `%LOCALAPPDATA%\az-axi\writes.log`; XDG variables are ignored.
 The log includes time, profile, identity, request class, method, URL, available request/correlation IDs, HTTP status and outcome, excluding bodies and headers.
 Token-mode identity is recorded as unavailable without decoding the token.
 New log files/directories use user-only permissions where supported.
-Dry runs, no-ops and failures before dispatch are not logged; `--no-wait` logs acceptance.
+Dry runs, no-ops and failures before dispatch are not logged.
+`--no-wait` logs acceptance.
 If logging fails, verify the target before retrying because the write may have succeeded.
 
 ### Check an operation
@@ -183,13 +206,13 @@ az-axi op status 'https://management.azure.com/<operation-path>?api-version=<ver
 ```
 
 This performs one read-only GET and reports the current state; re-run the suggested command if still running.
-Only absolute HTTPS URLs on `management.azure.com` are accepted.
+The URL must be absolute HTTPS on `management.azure.com` and include an `api-version` query parameter.
 Failed/Canceled operation states retain returned error details, but a successful status lookup still exits 0.
 Request failures use the normal error contract.
 
 ### Agent approval hook
 
-For read-only agent sessions, set `AZ_AXI_READ_ONLY=1` in the agent's environment.
+For read-only agent sessions, set `AZ_AXI_READ_ONLY=1` in the agent's environment; it refuses `api` writes too.
 For Claude Code sessions intended to execute writes, install the packaged [Bash approval hook](../scripts/claude-guard.mjs):
 
 ```sh
@@ -201,12 +224,13 @@ The guard runs from the installed package without a source checkout, using pinne
 Setup repairs the documented legacy source-checkout guard command and preserves unrelated hooks and settings.
 Invalid Claude settings stop setup without overwriting them.
 The approval guard is specific to Claude Code; Codex and OpenCode retain their session context integrations.
-The hook requests human approval with the full command when shell text contains a recognizable az-axi invocation and `--execute` evidence.
+The hook requests human approval with the full command when shell text contains a recognizable az-axi invocation and either `--execute` evidence or a POST, PUT, PATCH or DELETE word anywhere after `api`.
 It handles quoted words, paths, `env`, `npx` and chained commands, and scans raw/normalized ambiguous shell text without running it.
 Ambiguous assignments, arrays, pipelines, here-documents and escaped/ANSI-quoted text may prompt on unrelated literal text such as `--execute-later`; even `--execute=false` prompts.
+For `api`, the guard deliberately over-prompts: a write-method word in a flag value, such as `--profile delete`, also prompts.
 This Bash hook does not cover PowerShell, other tools, aliases or dynamically assembled commands without recognizable invocation/flag text.
 Use an interactive session with permission prompts enabled.
-After installation or hook upgrades, verify that harmless `az-axi api --help --execute` requests approval and `az-axi --help` does not.
+After installation or hook upgrades, verify that harmless `az-axi api --help --execute` and `az-axi api DELETE --help` request approval and `az-axi --help` does not.
 See the official [hook decision reference](https://code.claude.com/docs/en/hooks#pretooluse-decision-control).
 
 Session context is installed for Claude Code and Codex, plus an OpenCode ambient plugin.

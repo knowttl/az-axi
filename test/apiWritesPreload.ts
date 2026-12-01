@@ -1,5 +1,6 @@
 // Offline built-CLI fixture. This replaces fetch completely, with no network fallback.
 import { appendFileSync, writeFileSync } from "node:fs";
+import { deploymentOperationUrl, deploymentRecord, fluxTracking } from "./fixtures/armTracking.ts";
 
 const scenario = process.env.AZ_AXI_TEST_OUTCOME!;
 type Rule = { name: string; properties: Record<string, unknown> };
@@ -144,6 +145,19 @@ globalThis.fetch = async (url, init = {}) => {
   appendFileSync(process.env.AZ_AXI_TEST_REQUESTS!, JSON.stringify({ method, ifMatch: (init.headers as Record<string, string> | undefined)?.["If-Match"],
     ...(process.env.AZ_AXI_TEST_CAPTURE_URL === "1" ? { url: String(url) } : {}),
     ...(body !== undefined ? { body } : {}) }) + "\n");
+  if (scenario === "deployment-created" && method === "PUT") {
+    const path = new URL(url as string).pathname;
+    return json(deploymentRecord(path), 201, {
+      location: deploymentOperationUrl(path),
+    });
+  }
+  if (scenario === "flux-accepted" && method === "PATCH") {
+    const resourceGroup = new URL(url as string).pathname.split("/providers/")[0]!;
+    const flux = fluxTracking(resourceGroup);
+    return json(flux.record, 202, {
+      "azure-asyncoperation": flux.operationUrl.replace("https:", "http:"), "operation-location": flux.operationPath,
+    });
+  }
   if (new URL(url as string).pathname === "/operations/test") {
     return json({ status: scenario === "failure" ? "Failed" : "Succeeded", error: { code: "SyntheticFailure", message: "test failure" } });
   }

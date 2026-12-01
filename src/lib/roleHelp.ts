@@ -6,7 +6,7 @@ const SELECTORS: Record<string, string> = {
 
 const DETAIL: Record<string, string> = {
   "role definition list": "Rows default to name (the definition GUID), role (the display name), type (BuiltInRole or CustomRole), actions and dataActions, with byType counts. Control-plane and data-plane permission planes stay separately labelled.",
-  "role definition show": "Show returns the role name, description, type, the four permission planes (actions, dataActions, notActions, notDataActions) kept separately labelled, assignable scopes and modification times. No native role-definition mutation commands are available; generic api writes to role definitions are destructive under policy and require the existing destructive confirmation.",
+  "role definition show": "Show returns the role name, description, type, the four permission planes (actions, dataActions, notActions, notDataActions) kept separately labelled, assignable scopes and modification times. No native role-definition mutation commands are available. Use `api` for direct ARM writes.",
 };
 
 const FIELDS: Record<string, string> = {
@@ -26,7 +26,7 @@ export function roleLeafHelp(path: string): string {
     DETAIL[path] ?? "",
     "--fields selects listed fields and takes precedence over --full; --full expands safe metadata and shows every fetched row. No view returns secrets, keys or credential fields.",
     FIELDS[path] ?? "",
-    "No native role-definition mutation commands are available; generic api writes to role definitions are destructive under policy and require the existing destructive confirmation. Role assignments stay on `rbac list` (alias `role assignment list`).",
+    "No native role-definition mutation commands are available. Use `api` for direct ARM writes. Role assignments stay on `rbac list` (alias `role assignment list`).",
     "Globals: --profile, --tenant, --subscription / -s, --management-group, --config, --fields, --full, --limit, --help / -h.",
     `Examples: az-axi ${path}${show ? " --ids <ARM-id> --full" : ""}`,
   ].join("\n");

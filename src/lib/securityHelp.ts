@@ -32,7 +32,7 @@ export function securityReadLeafHelp(path: string): string {
     DETAIL[path] ?? "",
     "--fields selects listed fields and takes precedence over --full; --full expands safe metadata and shows every fetched row. No view returns secrets, keys or credential fields.",
     FIELDS[path] ?? "",
-    "No native Defender plan or assessment mutation commands are available (`security pricing create` stays out); plan changes stay on generic api writes behind the existing gates. Alert status updates stay on `security alert update`. Assessment summaries stay on `defender assessments`.",
+    "No native Defender plan or assessment mutation commands are available (`security pricing create` stays out). Use `api` for direct ARM writes to change plans. Alert status updates stay on `security alert update`. Assessment summaries stay on `defender assessments`.",
     "Globals: --profile, --tenant, --subscription / -s, --management-group, --config, --fields, --full, --limit, --help / -h.",
     `Examples: az-axi ${path}${show ? " --ids <ARM-id> --full" : ""}`,
   ].join("\n");

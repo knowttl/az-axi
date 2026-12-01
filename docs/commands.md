@@ -246,7 +246,7 @@ Legacy `rbac list` uses `--principal` instead of `--assignee`, and `activity lis
 `api` accepts host-relative paths for `--resource arm|logs|graph` (default `arm`).
 ARM requires `--api-version` unless the path already contains that query parameter.
 `--query` adds HTTP query parameters on `api`; JMESPath output queries and `--output` are unsupported.
-All body input forms share the same request classification and write safeguards.
+All body input forms follow the same [REST passthrough policy](safety.md#rest-passthrough-writes).
 Paging hints preserve body-file paths; for stdin input, replace the hint's `<body-file>` with a file containing the original JSON.
 
 ### <a id="behavior"></a>TOON output behavior
@@ -258,7 +258,7 @@ The [TOON dependency compatibility review](toon-compatibility.md) records the sy
 | `--fields a,b` | Selects fields supported by that leaf; typed metadata views reject arbitrary provider properties |
 | `--limit N` | Caps displayed rows; most inspection lists default to 50 |
 | `--full` | Expands shortened values and usually removes display limits; Graph retains its page cap, while logs and `api` honor `--limit` |
-| `api --all` | Follows ARM `nextLink` for up to 10 pages; `api` has no default display row cap |
+| `api --all` | Follows ARM `nextLink` for up to 10 pages, except on HTTP 201 or 202 write responses. `api` has no default display row cap. |
 | All native Azure collection lists | Fetch at most 1,000 rows per subscription or data-plane collection by default; `--all` raises this to 10,000 (Key Vault: at most 2,500 scanned at 25/page); `--max-rows N` overrides either budget (1 to 100,000). Every walk stops at 100 pages. `--limit` and `--full` affect display only and never bypass fetch budgets. |
 
 Metadata data-plane commands retain their safe projections and bounds even with `--full`.
@@ -306,8 +306,8 @@ These diagnostic fields never print response values or validator messages.
 Storage XML is represented only as a string type.
 This envelope validation does not apply to generic `api` paging or commands with their own response handling.
 The shared client accepts empty bodies for non-list requests, including no-content responses.
-`WRITES_DISABLED` identifies either the forced `AZ_AXI_READ_ONLY` override or the profile write opt-in in its message.
-`READ_ONLY` blocks credential-returning actions; `PROVIDER_NOT_REGISTERED` asks the subscription owner to register the provider namespace named by Azure.
+`WRITES_DISABLED` and `READ_ONLY` report refusals under the [named-write safeguards](safety.md#writes) or [REST passthrough policy](safety.md#rest-passthrough-writes).
+`PROVIDER_NOT_REGISTERED` asks the subscription owner to register the provider namespace named by Azure.
 
 Query input differs by path: `graph query --graph-query <kql>` (or `-q`) and `monitor log-analytics query --analytics-query <kql>` require flags; `rg query "<kql>"` and `logs query "<kql>"` accept positional KQL.
 All four accept `--file` or stdin.

@@ -5,6 +5,12 @@ import { readFileSync } from "node:fs";
 // Inspect shell text only. Never evaluate it or execute the requested command.
 const invocation = /(?:^|[\s/=$;|&()<>])az-axi(?:\.(?:[cm]?[jt]s|cmd|exe))?(?:@[^\s;|&()<>]+)?(?=$|[\s;|&()<>])/;
 const execute = /(?:^|[\s;|&()<>])--execute(?=$|[=\s;|&()<>])/;
+const writeMethod = /^(?:post|put|patch|delete)$/i;
+
+function mentionsApiWrite(text) {
+  const words = text.split(/[^A-Za-z0-9_-]+/);
+  return words.includes("api") && text.split(/[^A-Za-z0-9]+/).some((word) => writeMethod.test(word));
+}
 
 function needsApproval(command) {
   const groups = [[]];
@@ -50,11 +56,12 @@ function needsApproval(command) {
       command.replace(/\\[^\s]?|["'`]/g, " "),
       command.replace(/\\\n/g, "").replace(/\$(["'])/g, "$1").replace(/["'`\\]/g, ""),
     ];
-    return texts.some((text) => invocation.test(text)) && texts.some((text) => text.includes("--execute"));
+    return texts.some((text) => invocation.test(text)) &&
+      texts.some((text) => text.includes("--execute") || mentionsApiWrite(text));
   }
   return groups.some((words) => {
     const text = words.join(" ").replace(/["'\\]/g, "");
-    return invocation.test(text) && execute.test(text);
+    return invocation.test(text) && (execute.test(text) || mentionsApiWrite(text));
   });
 }
 
