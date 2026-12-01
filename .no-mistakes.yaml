@@ -18,6 +18,7 @@ document:
     implemented session hooks, Key Vault metadata reads, and Sentinel commands.
     This repository has no AGENTS.md or CLAUDE.md.
 review:
+  max_fix_rounds: 2
   path_instructions:
     - path: "**"
       instructions: |
