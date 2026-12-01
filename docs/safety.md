@@ -100,6 +100,7 @@ The raw `api` passthrough is the exception: it sends ARM writes directly, as des
 Writes are limited to ARM; Graph and Log Analytics support reads and reviewed queries only.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
 Besides the named list in the request policy, any POST action whose name starts with list, regenerate, generate, get, retrieve, rotate or reset and ends with key, secret, credential, password, token or SAS (singular or plural) is treated as credential-returning, so every key rotation is refused.
+ARM POST actions under an App Service site or slot whose final path segment is `list` are also treated as credential-returning.
 The [request policy](../src/lib/policy.ts) owns classification and the secret/destructive action lists.
 
 For named write or destructive commands, gates run in order:
@@ -153,7 +154,8 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 There is no profile opt-in, subscription allowlist, preview, `--execute`, `--confirm`, current-state read, no-op check or write log entry.
 `--if-match <etag>` sends an `If-Match` header for APIs supporting conditional writes.
 For a classified write with HTTP status 201 or 202, `api` returns `operationUrl` and an `op status` command if a response header yields a URL that passes `op status` validation.
-The command uses the first valid URL from `Azure-AsyncOperation`, `Location` or `Operation-Location`, resolving relative URLs against `https://management.azure.com`.
+The command uses the first valid URL from `Azure-AsyncOperation`, `Location` or `Operation-Location`.
+An ARM-rooted `Operation-Location` path resolves against `https://management.azure.com` and inherits the effective request API version when the path has no `api-version`.
 Run `op status` separately to check progress.
 An interrupted write reports `UNKNOWN_OUTCOME` and is never retried.
 

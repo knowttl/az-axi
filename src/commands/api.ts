@@ -62,14 +62,23 @@ function truncateDeep(value: unknown, full: boolean): unknown {
   return value;
 }
 
-function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile) {
+function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile, requestUrl: URL) {
   const urls = operationUrls(response);
-  for (const candidate of [urls.asyncOperationUrl, urls.locationUrl, response.headers["operation-location"]]) {
+  const candidates = [
+    [urls.asyncOperationUrl, false],
+    [urls.locationUrl, false],
+    [response.headers["operation-location"], true],
+  ] as const;
+  for (const [candidate, allowsRootedPath] of candidates) {
     if (!candidate) continue;
-    const operationUrl = URL.canParse(candidate) ? candidate : URL.parse(candidate, `https://${LRO_HOST}`)?.href;
-    if (!operationUrl) continue;
+    const rooted = allowsRootedPath && /^\/(?![/\\\t\r\n])/.test(candidate);
+    const path = rooted ? `https://${LRO_HOST}${candidate}` : candidate;
     try {
-      buildUrl({ path: assertOperationUrl(operationUrl) });
+      const validated = buildUrl({
+        path: assertOperationUrl(path),
+        apiVersion: rooted ? requestUrl.searchParams.get("api-version") ?? undefined : undefined,
+      });
+      const operationUrl = rooted ? validated : candidate;
       return { operationUrl, help: [`\`${opStatusCommand(operationUrl, profile)}\``] };
     } catch (error) {
       if (!(error instanceof AxiError && error.code === "VALIDATION_ERROR")) throw error;
@@ -173,7 +182,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
 
   const profile = profileFromArgs(args);
   const url = buildUrl({ resource, path, query, apiVersion });
-  const cls = classifyRequest({ resource, method, path: new URL(url).pathname });
+  const requestUrl = new URL(url);
+  const cls = classifyRequest({ resource, method, path: requestUrl.pathname });
   const isWrite = resource === "arm" && (cls === "write" || cls === "destructive");
 
   const first = await sendPassthroughRequest<unknown>(profile, {
@@ -185,7 +195,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     raw: rawFlag,
   });
   const acceptedWrite = isWrite && (first.status === 201 || first.status === 202);
-  const operation = acceptedWrite ? operationFields(first, profile) : undefined;
+  const operation = acceptedWrite ? operationFields(first, profile, requestUrl) : undefined;
 
   if (rawFlag || typeof first.body === "string") {
     const text = typeof first.body === "string" ? first.body : JSON.stringify(first.body);

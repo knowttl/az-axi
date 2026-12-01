@@ -43,6 +43,7 @@ export const SECRET_ACTIONS: readonly string[] = [
   "listValue",
   "pnsCredentials",
   "beginGetAccess",
+  "getConnectionInfo",
 ];
 
 export const SECRET_PARAMETER_ACTIONS: readonly string[] = ["createQueryKey", "regenerateAdminKey"];
@@ -181,11 +182,9 @@ function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
   const provider = s[5];
   const type = s[6];
   if (provider !== "microsoft.web" || type !== "sites") return false;
-  const route = s.slice(s[8] === "slots" ? 10 : 8);
-  if (verb === "POST") {
-    return route.length === 3 && route[0] === "config" && route[2] === "list" &&
-      (route[1] === "appsettings" || route[1] === "connectionstrings" || route[1] === "publishingcredentials");
-  }
+  const routeStart = s[8] === "slots" ? 10 : 8;
+  if (verb === "POST") return s.length > routeStart && s.at(-1) === "list";
+  const route = s.slice(routeStart);
   return route.length === 4 && ((route[0] === "functions" && route[2] === "keys") ||
     (route[0] === "host" && route[1] === "default"));
 }

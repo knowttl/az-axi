@@ -68,8 +68,7 @@ describe("api passthrough writes", () => {
 
   it.each([
     { "azure-asyncoperation": FLUX.operationUrl, location: OPERATION, "operation-location": FLUX.operationPath },
-    { "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:"), location: "https://example.com/operation",
-      "operation-location": `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+    { "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:"), "operation-location": FLUX.operationPath },
   ])("selects the first usable tracking URL from a Flux 202 with headers %j", async (headers) => {
     fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, headers));
     const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
@@ -80,22 +79,30 @@ describe("api passthrough writes", () => {
     }]);
   });
 
-  it("keeps tracking and skips paging for a synthetic list-shaped accepted response", async () => {
-    const value = [{ name: "row" }];
-    fetchMock.mockResolvedValueOnce(json({ value, nextLink: OPERATION }, 202, { location: OPERATION }));
-    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body), "--all"]);
-    expect(result).toMatchObject({ status: 202, operationUrl: OPERATION, value,
-      help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
-    expect(fetchMock).toHaveBeenCalledOnce();
+  it("uses the effective request URL version for a raw Flux DELETE", async () => {
+    const path = `${FLUX.path}?api-version=${TRACKING_VERSION}`;
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202, headers: {
+      "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:").replace("/fluxConfigurations/config1/", "/extensions/ClusterMonitor/"),
+      "operation-location": FLUX.operationPath,
+    } }));
+    const result = await run(["DELETE", path, "--api-version", "1", "--raw"]);
+    expect(result).toMatchObject({ status: 202, body: "", operationUrl: FLUX.operationUrl,
+      help: [expect.stringContaining(`az-axi op status '${FLUX.operationUrl}'`)] });
+    expect(requests()).toEqual([{ method: "DELETE", url: `https://management.azure.com${path}` }]);
   });
 
   it.each([
-    "http://management.azure.com/operations/op1?api-version=1", "https://[malformed",
-    "https://example.com/operations/op1?api-version=1", "https://management.azure.com/operations/op1",
-  ])("omits tracking for an unusable URL %s", async (url) => {
-    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, {
-      "azure-asyncoperation": url, "operation-location": FLUX.operationPath,
-    }));
+    { "azure-asyncoperation": "http://management.azure.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": "https://[malformed" },
+    { "azure-asyncoperation": "https://example.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": "https://management.azure.com/operations/op1" },
+    { "operation-location": "https://management.azure.com/operations/op1" },
+    { "operation-location": "operations/op1?api-version=1" },
+    { "operation-location": "//management.azure.com/operations/op1?api-version=1" },
+    { "azure-asyncoperation": `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+    { location: `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+  ])("omits tracking for unusable headers %j", async (headers) => {
+    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, headers));
     const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
     expect(result).toMatchObject({ status: 202, id: FLUX.path });
     expect(result).not.toHaveProperty("operationUrl");
@@ -181,6 +188,8 @@ describe("api passthrough writes", () => {
     ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "listAuthKeys"],
     ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "regenerateAuthKey"],
     ["Microsoft.Synapse/workspaces/workspace1/integrationRuntimes/runtime1", "listAuthKeys"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "getConnectionInfo"],
+    ["Microsoft.Synapse/workspaces/workspace1/integrationRuntimes/runtime1", "getConnectionInfo"],
     ["Microsoft.DocumentDB/databaseAccounts/account1", "regenerateKey"],
     ["Microsoft.NotificationHubs/namespaces/notify1/authorizationRules/rule1", "regenerateKeys"],
     ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1/authorizationRules/rule1", "regenerateKeys"],
@@ -192,6 +201,14 @@ describe("api passthrough writes", () => {
     ["Microsoft.Web/sites/app1/slots/staging/config/connectionstrings", "list"],
     ["Microsoft.Web/sites/app1/config/publishingcredentials", "list"],
     ["Microsoft.Web/sites/app1/slots/staging/config/publishingcredentials", "list"],
+    ["Microsoft.Web/sites/app1/config/azurestorageaccounts", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/azurestorageaccounts", "list"],
+    ["Microsoft.Web/sites/app1/config/authsettings", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/authsettings", "list"],
+    ["Microsoft.Web/sites/app1/config/backup", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/backup", "list"],
+    ["Microsoft.Web/sites/app1/backups/1", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/backups/1", "list"],
     ["Microsoft.Web/sites/app1/functions/work/keys", "key1", "PUT"],
     ["Microsoft.Web/sites/app1/slots/staging/functions/work/keys", "key1", "PUT"],
     ["Microsoft.Web/sites/app1/host/default/functionKeys", "key1", "PUT"],

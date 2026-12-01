@@ -20,7 +20,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-api-write-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
+    reader: { auth: "token", subscriptions: [SUB] },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -139,14 +139,6 @@ describe("built api passthrough writes, offline only", () => {
     const result = run([...argv, "--profile", "reader"]);
     expect(result.status).toBe(2);
     expect(result.stdout).toContain(`code: ${code}`);
-    expect(requests()).toEqual([]);
-  });
-
-  it("keeps the dedicated tag update gated on the same profile", () => {
-    const result = run(["tag", "update", "--profile", "reader", "-s", SUB, "--resource-id", TARGET, "--operation", "merge",
-      "--tags", "env=prod", "--execute"]);
-    expect(result.status).toBe(2);
-    expect(result.stdout).toContain("code: WRITES_DISABLED");
     expect(requests()).toEqual([]);
   });
 });

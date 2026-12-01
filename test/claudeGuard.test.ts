@@ -137,6 +137,8 @@ describe("Claude Code Bash write guard", () => {
     "az-axi api GET /target --query '$filter=name eq delete'",
     "az-axi api GET /target --body '{\"action\":\"delete\"}'",
     "az-axi api --profile delete GET /target",
+    "az-axi api GET /subscriptions --api-version 2022-12-01 --profile pre-delete",
+    "az-axi api GET /subscriptions --api-version 2022-12-01 --profile=pre-delete",
     "az-axi api --profile=delete GET /target && az-axi api --config /tmp/config GET /other",
   ])("asks with the complete original command: %s", (command) => {
     expect(JSON.parse(hook(bash(command)))).toEqual({
@@ -150,6 +152,8 @@ describe("Claude Code Bash write guard", () => {
     "az-axi sub list",
     "az-axi api GET /target",
     "az-axi api /subscriptions --api-version 2022-12-01",
+    "az-axi sub list --api-version 2022-12-01 --profile pre-delete",
+    "az-axi sub list --api-version=2022-12-01 --profile=pre-delete",
     "az-axi tag update --operation delete --tags old; az-axi api GET /target",
     "az-axi sub list; other-tool api DELETE /target",
     "other-tool api DELETE /target",

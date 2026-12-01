@@ -154,7 +154,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (scenario === "flux-accepted" && method === "PATCH") {
     const resourceGroup = new URL(url as string).pathname.split("/providers/")[0]!;
     const flux = fluxTracking(resourceGroup);
-    return json(flux.record, 202, { "azure-asyncoperation": flux.operationUrl, "operation-location": flux.operationPath });
+    return json(flux.record, 202, {
+      "azure-asyncoperation": flux.operationUrl.replace("https:", "http:"), "operation-location": flux.operationPath,
+    });
   }
   if (new URL(url as string).pathname === "/operations/test") {
     return json({ status: scenario === "failure" ? "Failed" : "Succeeded", error: { code: "SyntheticFailure", message: "test failure" } });

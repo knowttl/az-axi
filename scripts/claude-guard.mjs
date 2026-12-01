@@ -9,7 +9,7 @@ const writeMethod = /^(?:post|put|patch|delete)$/i;
 
 function mentionsApiWrite(text) {
   const words = text.split(/[^A-Za-z0-9_-]+/);
-  return words.includes("api") && words.some((word) => writeMethod.test(word));
+  return words.includes("api") && text.split(/[^A-Za-z0-9]+/).some((word) => writeMethod.test(word));
 }
 
 function needsApproval(command) {
