@@ -49,6 +49,19 @@ describe("owner smoke checks, mocked CLI only", () => {
   });
 
   it.each([
+    { exit: 2, code: "WRITES_DISABLED", passed: true },
+    { exit: 2, code: "READ_ONLY", passed: false },
+    { exit: 0, code: "WRITES_DISABLED", passed: false },
+  ])("forces read-only for the default DELETE probe and checks exit $exit with $code", ({ exit, code, passed }) => {
+    const client = vi.fn(() => response({ code }, exit));
+    const check = checksFor([], client).find(([name]) => name === "api: AZ_AXI_READ_ONLY blocks DELETE with WRITES_DISABLED")![1];
+    expect(check()).toBe(passed);
+    expect(client.mock.calls).toEqual([
+      [["api", "DELETE", "/subscriptions/x", "--api-version", "2022-12-01"], { AZ_AXI_READ_ONLY: "1" }],
+    ]);
+  });
+
+  it.each([
     ["--writes"], ["--writes", "--subscription", SUB], ["--writes", "--resource-group", "rg-demo"],
     ["--writes", "--subscription", "--resource-group", "rg-demo"],
     [...FLAGS, "--subscription", SUB], [...FLAGS, "--writes"], [...FLAGS, "--writes=false"],
