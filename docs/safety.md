@@ -108,7 +108,7 @@ The [request policy](../src/lib/policy.ts) owns classification and the secret/de
 
 For named write or destructive commands, gates run in order:
 
-1. `AZ_AXI_READ_ONLY=1` blocks previews and execution.
+1. The [read-only override](configuration.md#environment-variables) blocks previews and execution.
 2. The profile must permit writes.
 3. The target must belong to a subscription in the profile's configured list; flags and environment cannot widen it, and tenant/management-group writes are blocked.
 4. Without `--execute`, return a dry run without sending a write.
@@ -158,6 +158,7 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 The write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling.
 `--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
 `--if-match <etag>` sends an `If-Match` header only for classified writes.
+If `api` reports `PRECONDITION_FAILED`, GET the resource again and review its current state and ETag before retrying.
 For a classified write with HTTP status 201 or 202, `api` returns `operationUrl` and an `op status` command if a response header yields a URL that passes `op status` validation.
 The command uses the first valid URL from `Azure-AsyncOperation`, `Location` or `Operation-Location`.
 An ARM-rooted `Operation-Location` path resolves against `https://management.azure.com` and inherits the effective request API version when the path has no `api-version`.
@@ -167,9 +168,8 @@ Writes are never retried.
 
 The passthrough applies these access checks before authentication:
 
-1. `AZ_AXI_READ_ONLY=1` or `true` refuses classified writes with `WRITES_DISABLED`.
+1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
-   With the override unset or set to `0` or `false`, classified ARM writes can proceed.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
 3. Writes to `--resource graph` or `--resource logs` are refused with `READ_ONLY`.
 

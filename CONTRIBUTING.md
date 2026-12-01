@@ -85,7 +85,9 @@ The default DELETE check sets `AZ_AXI_READ_ONLY=1` and expects a refusal.
 Live write checks require `--writes --subscription <id> --resource-group <name>` and use the [REST passthrough](docs/safety.md#rest-passthrough-writes).
 They verify read-only refusal, change and read back sandbox tags, and check stale `If-Match` when the response body has an ETag.
 The test tag stays in place on the resource group.
-The optional deletion check requires `--delete-storage-account <pre-created-throwaway-name>` and destroys that account.
+The optional deletion check requires `--delete-storage-account <pre-created-throwaway-name>`.
+It also changes and reads back the account's tags if the account response includes an ETag.
+It destroys the account after checking that read-only mode refuses the DELETE, then verifies that the account is absent.
 The smoke script writes a summary to the OS temporary directory without response bodies.
 Review [SECURITY.md](SECURITY.md) before sharing diagnostics.
 
