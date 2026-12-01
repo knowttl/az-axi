@@ -57,6 +57,16 @@ export function subscriptionOfPath(path: string): string | undefined {
   return /^\/subscriptions\/([^/?#]+)/i.exec(barePath(path))?.[1];
 }
 
+export function assertNotReadOnlyForced(method: string): void {
+  if (readOnlyForced()) {
+    throw new AxiError(
+      `blocked: AZ_AXI_READ_ONLY=1 forces read-only mode (${method.toUpperCase()} request)`,
+      "WRITES_DISABLED",
+      ["Writes are forced read-only by the environment", "A human can find the details in README.md#writes"],
+    );
+  }
+}
+
 /**
  * The only place write decisions are made (PLAN.md Section 6.13.2), applied to
  * `write` and `destructive` requests in order, stopping at the first failure:
@@ -75,13 +85,7 @@ export function enforceGates(
   const method = request.method.toUpperCase();
 
   // Gate 1: $AZ_AXI_READ_ONLY=1 overrides every profile.
-  if (readOnlyForced()) {
-    throw new AxiError(
-      `blocked: AZ_AXI_READ_ONLY=1 forces read-only mode (${method} request)`,
-      "WRITES_DISABLED",
-      ["Writes are forced read-only by the environment", "A human can find the details in README.md#writes"],
-    );
-  }
+  assertNotReadOnlyForced(method);
 
   // Gate 2: the profile must opt in.
   if (profile.allowWrites !== true) {

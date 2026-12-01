@@ -194,7 +194,7 @@ describe("end to end with a stubbed network", () => {
     expect(result.stdout + result.stderr).not.toContain(TOKEN);
   }, 30_000);
 
-  it("reads through the api escape hatch and blocks writes", () => {
+  it("reads and writes through the api escape hatch unless read-only is set", () => {
     const read = runStubbed(["api", "GET", "/subscriptions?api-version=2022-12-01"], 200, {
       value: [{ subscriptionId: SUB, displayName: "Sandbox" }],
     });
@@ -202,7 +202,12 @@ describe("end to end with a stubbed network", () => {
     expect(read.stdout).toContain("1 items");
     expect(read.stdout + read.stderr).not.toContain(TOKEN);
 
-    const blocked = runStubbed(["api", "DELETE", "/x", "--api-version", "1"], 200, {});
+    const written = runStubbed(["api", "DELETE", "/x", "--api-version", "1"], 200, { deleted: true });
+    expect(written.status, written.stdout).toBe(0);
+    expect(written.stdout).toContain("status: 200");
+    expect(written.stdout).toContain("deleted: true");
+
+    const blocked = runStubbed(["api", "DELETE", "/x", "--api-version", "1"], 200, {}, { AZ_AXI_READ_ONLY: "1" });
     expect(blocked.status).toBe(2);
     expect(blocked.stdout).toContain("WRITES_DISABLED");
   }, 30_000);

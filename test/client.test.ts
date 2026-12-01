@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
 import { clearCredentialCache } from "../src/lib/auth.js";
-import { ApiRequestError, buildUrl, request, requestAll, requestList, sendRequest } from "../src/lib/client.js";
+import { ApiRequestError, buildUrl, request, requestAll, requestList, sendPassthroughRequest, sendRequest } from "../src/lib/client.js";
 import type { ResolvedProfile } from "../src/lib/config.js";
 import { redact } from "../src/lib/redact.js";
 import { nativeListBudget } from "../src/lib/nativePaging.js";
@@ -273,6 +273,38 @@ describe("client execution backstop", () => {
       confirm: "rg-demo", ifMatch: '"reviewed"' });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE", headers: { "If-Match": '"reviewed"' } });
+  });
+});
+
+describe("passthrough send path", () => {
+  const sub = "00000000-0000-0000-0000-000000000021";
+  const path = `/subscriptions/${sub}/resourceGroups/rg-demo`;
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s on a profile without writes and outside its subscriptions", async (method) => {
+    fetchMock.mockImplementation(async () => json({}));
+    await sendPassthroughRequest(profile(), { method, path, apiVersion: "1", body: { tags: {} }, ifMatch: '"seen"' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://management.azure.com${path}?api-version=1`);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method, body: '{"tags":{}}', headers: { "If-Match": '"seen"' } });
+  });
+
+  it.each(["1", "true"])("refuses every write before credentials when AZ_AXI_READ_ONLY=%s", async (value) => {
+    vi.stubEnv("AZ_AXI_READ_ONLY", value);
+    for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
+      await expect(sendPassthroughRequest(profile(), { method, path, apiVersion: "1" }))
+        .rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the credential and non-ARM blocks", async () => {
+    await expect(sendPassthroughRequest(profile(), { method: "POST", path: `${path}/providers/Microsoft.Storage/storageAccounts/sa/listKeys`, apiVersion: "1" }))
+      .rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
+      .rejects.toMatchObject({ code: "READ_ONLY" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

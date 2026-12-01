@@ -3,106 +3,146 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { decode } from "@toon-format/toon";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUB = "00000000-0000-0000-0000-000000000021";
 const TARGET = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
+const OTHER_TARGET = "/subscriptions/00000000-0000-0000-0000-000000000022/resourceGroups/rg-other";
+const OPERATION_URL = "https://management.azure.com/operations/test?api-version=1";
+const BODY = { tags: { env: "prod" } };
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "az-axi-execute-"));
+  dir = mkdtempSync(join(tmpdir(), "az-axi-api-write-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
     reader: { auth: "token" }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function cli(scenario: string, extra: string[] = [], profile = "writer", readOnly = "0", method = "PATCH") {
+function run(argv: string[], options: { readOnly?: string; scenario?: string } = {}) {
+  const env: Record<string, string | undefined> = { ...process.env, AZ_AXI_CONFIG: join(dir, "config.json"),
+    AZ_AXI_ARM_TOKEN: "offline-api-write-test-token", AZ_AXI_PROFILE: "", AZ_AXI_TENANT: "",
+    AZ_AXI_SUBSCRIPTION: "", AZ_AXI_WRITE_LOG: join(dir, "writes.log"),
+    AZ_AXI_TEST_OUTCOME: options.scenario ?? "sync", AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl"),
+    AZ_AXI_TEST_CAPTURE_BODY: "1", AZ_AXI_TEST_CAPTURE_URL: "1" };
+  delete env.AZ_AXI_READ_ONLY;
+  if (options.readOnly !== undefined) env.AZ_AXI_READ_ONLY = options.readOnly;
   return spawnSync(process.execPath, ["--import", pathToFileURL(join(ROOT, "test/apiWritesPreload.ts")).href,
-    join(ROOT, "dist/bin/az-axi.js"), "api", method, TARGET, "--api-version", "1",
-    "--body", '{"tags":{"env":"prod"}}', "--profile", profile,
-    ...(extra.includes("--execute=false") ? [] : ["--execute"]), ...extra], {
-    cwd: ROOT, encoding: "utf8", env: { ...process.env, AZ_AXI_CONFIG: join(dir, "config.json"),
-      AZ_AXI_ARM_TOKEN: "offline-execute-test-token", AZ_AXI_PROFILE: "", AZ_AXI_TENANT: "",
-      AZ_AXI_SUBSCRIPTION: "", AZ_AXI_READ_ONLY: readOnly, AZ_AXI_WRITE_LOG: join(dir, "writes.log"),
-      AZ_AXI_TEST_OUTCOME: scenario, AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl") },
-  });
+    join(ROOT, "dist/bin/az-axi.js"), ...argv], { cwd: ROOT, encoding: "utf8", env });
 }
 
-function requests(): Array<{ method: string; ifMatch?: string }> {
+function api(method: string, path = TARGET, extra: string[] = [], options: { readOnly?: string; scenario?: string } = {}) {
+  const body = method === "DELETE" ? [] : ["--body", JSON.stringify(BODY)];
+  return run(["api", method, path, "--api-version", "1", "--profile", "reader", ...body, ...extra], options);
+}
+
+function requests(): Array<{ method: string; url?: string; body?: unknown; ifMatch?: string }> {
   const path = join(dir, "requests.jsonl");
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 }
-function entries(): Array<Record<string, unknown>> {
-  const path = join(dir, "writes.log");
-  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-}
 
-describe("built API CLI, offline only", () => {
-  it.each(["sync", "created", "async", "location", "no-wait"])("executes %s and appends exactly one metadata-only log entry", (scenario) => {
-    const result = cli(scenario, scenario === "no-wait" ? ["--no-wait"] : ["--if-match", '"reviewed"']);
+const sent = (method: string, path = TARGET) => ({
+  method, url: `https://management.azure.com${path}?api-version=1`, ...(method === "DELETE" ? {} : { body: BODY }),
+});
+
+describe("built api passthrough writes, offline only", () => {
+  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s once on a profile without writes, with no probe, preview or audit", (method) => {
+    const result = api(method);
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(result.stdout).toContain(scenario === "no-wait" ? "result: operation accepted" : "result: done");
-    expect(result.stdout).toContain("requestId: req-test");
-    expect(result.stdout).toContain("correlationId: corr-test");
-    expect(result.stdout).toContain("durationSec:");
-    expect(result.stdout).toContain("az-axi api GET");
-    const calls = requests();
-    expect(calls[0]?.method).toBe("GET");
-    expect(calls[1]).toEqual({ method: "PATCH", ifMatch: scenario === "no-wait" ? '"fresh"' : '"reviewed"' });
-    expect(calls.slice(2).every((call) => call.method === "GET")).toBe(true);
-    if (scenario === "no-wait") {
-      expect(calls).toHaveLength(2);
-      expect(result.stdout).toContain("az-axi op status");
-      expect(result.stdout).toContain("review-to-execute protection was not used");
-    }
-    expect(entries()).toEqual([expect.objectContaining({ outcome: "success", method: "PATCH", requestId: "req-test" })]);
-    expect(readFileSync(join(dir, "writes.log"), "utf8")).not.toMatch(/offline-execute-test-token|"body"|"headers"|"tags"/);
+    expect(decode(result.stdout)).toEqual({ status: 200 });
+    expect(requests()).toEqual([sent(method)]);
+    expect(existsSync(join(dir, "writes.log"))).toBe(false);
   });
 
-  it.each(["precondition", "failure", "timeout", "network"])("reports %s with exit 1 and audits it", (scenario) => {
-    const result = cli(scenario, ["--timeout", scenario === "timeout" ? "0.01" : "600", "--if-match", '"reviewed"']);
-    expect(result.status, result.stdout + result.stderr).toBe(1);
-    const code = scenario === "precondition" ? "PRECONDITION_FAILED" : scenario === "failure" ? "OPERATION_FAILED" :
-      scenario === "timeout" ? "OPERATION_TIMEOUT" : "UNKNOWN_OUTCOME";
-    expect(result.stdout).toContain(`code: ${code}`);
-    expect(result.stdout).toContain("result: failed");
-    expect(result.stdout).toContain("durationSec:");
-    expect(result.stdout).toContain("az-axi api GET");
-    if (scenario === "precondition") expect(result.stdout).toContain("re-run the dry run");
-    if (scenario === "timeout") expect(result.stdout).toContain("az-axi op status");
-    if (scenario === "network") {
-      expect(result.stdout).toContain("Check current state before trying again");
-      expect(requests().map((request) => request.method)).toEqual(["GET", "PATCH"]);
-    }
-    expect(entries()).toEqual([expect.objectContaining({ outcome: code })]);
+  it("sends a write outside the profile subscriptions", () => {
+    const result = api("PATCH", OTHER_TARGET);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(requests()).toEqual([sent("PATCH", OTHER_TARGET)]);
   });
 
-  it.each([["reader", "0"], ["writer", "1"]])("blocks %s with read-only override %s before any fetch or audit", (profile, readOnly) => {
+  it.each([
+    ["DELETE", TARGET],
+    ["PUT", `${TARGET}/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000031`],
+    ["POST", `${TARGET}/providers/Microsoft.Compute/virtualMachines/vm1/restart`],
+  ])("sends destructive %s %s without --confirm", (method, path) => {
+    const result = api(method, path);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(requests()).toEqual([sent(method, path)]);
+  });
+
+  it("sends If-Match when given", () => {
+    const result = api("PATCH", TARGET, ["--if-match", '"reviewed"']);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(requests()).toEqual([{ ...sent("PATCH"), ifMatch: '"reviewed"' }]);
+  });
+
+  it.each(["async", "location"])("returns the operation URL from an accepted %s write without polling", (scenario) => {
+    const result = api("PUT", TARGET, [], { scenario });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    const output = decode(result.stdout) as { status: number; operationUrl: string; help: string[] };
+    expect(output.status).toBe(202);
+    expect(output.operationUrl).toBe(OPERATION_URL);
+    expect(output.help).toHaveLength(1);
+    expect(output.help[0]).toMatch(new RegExp(`^\`az-axi op status '${OPERATION_URL.replace(/[.?]/g, "\\$&")}' .*--profile reader\`$`));
+    expect(requests()).toEqual([sent("PUT")]);
+  });
+
+  it("reports an interrupted write as an unknown outcome without retrying it", () => {
+    const result = api("PATCH", TARGET, [], { scenario: "network" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("code: UNKNOWN_OUTCOME");
+    expect(result.stdout).toContain("Check current state before trying again");
+    expect(requests()).toEqual([sent("PATCH")]);
+  });
+
+  it.each(["0", "false", "FALSE"])("sends writes when AZ_AXI_READ_ONLY is %s", (readOnly) => {
+    const result = api("PATCH", TARGET, [], { readOnly });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(requests()).toEqual([sent("PATCH")]);
+  });
+
+  it.each(["1", "true", "TRUE"])("refuses every write method before any fetch when AZ_AXI_READ_ONLY is %s", (readOnly) => {
     for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
-      const result = cli("sync", ["--confirm", "rg-demo"], profile, readOnly, method);
+      const result = api(method, TARGET, [], { readOnly });
       expect(result.status).toBe(2);
-      expect(result.stdout).toContain("WRITES_DISABLED");
-      expect(result.stdout).not.toContain("allowWrites");
-      expect(requests()).toEqual([]);
-      expect(entries()).toEqual([]);
+      expect(result.stdout).toContain("code: WRITES_DISABLED");
+      expect(result.stdout).toContain(`AZ_AXI_READ_ONLY=1 forces read-only mode (${method} request)`);
     }
+    expect(requests()).toEqual([]);
+    const read = run(["api", "GET", TARGET, "--api-version", "1", "--profile", "reader"], { readOnly });
+    expect(read.status, read.stdout + read.stderr).toBe(0);
+    expect(requests()).toEqual([{ method: "GET", url: `https://management.azure.com${TARGET}?api-version=1` }]);
   });
 
-  it.each([["noop", "PATCH"], ["gone", "DELETE"]])("skips %s with only a GET and no audit entry", (scenario, method) => {
-    const result = cli(scenario, ["--confirm", "rg-demo"], "writer", "0", method);
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("result: already in desired state (no-op)");
-    expect(requests().map((request) => request.method)).toEqual(["GET"]);
-    expect(entries()).toEqual([]);
+  it("rejects an invalid AZ_AXI_READ_ONLY value before any fetch", () => {
+    const result = api("PATCH", TARGET, [], { readOnly: "yes" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("code: CONFIG_INVALID");
+    expect(requests()).toEqual([]);
   });
 
-  it("returns a dry run without writing or auditing", () => {
-    const result = cli("sync", ["--execute=false"]);
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("dryRun: true");
-    expect(requests().map((request) => request.method)).toEqual(["GET"]);
-    expect(entries()).toEqual([]);
+  it.each([
+    ["credential action", ["api", "POST", `${TARGET}/providers/Microsoft.Storage/storageAccounts/demo/listKeys`, "--api-version", "1"], "READ_ONLY"],
+    ["Graph write", ["api", "PATCH", "/v1.0/users/user1", "--resource", "graph", "--body", "{}"], "READ_ONLY"],
+    ["Log Analytics write", ["api", "PUT", "/v1/workspaces/w1", "--resource", "logs", "--body", "{}"], "READ_ONLY"],
+    ["token sent to another host", ["api", "PATCH", `https://example.com${TARGET}`, "--api-version", "1", "--body", "{}"], "VALIDATION_ERROR"],
+    ["retired --execute flag", ["api", "PATCH", TARGET, "--api-version", "1", "--execute"], "UNKNOWN_FLAG"],
+    ["retired --confirm flag", ["api", "DELETE", TARGET, "--api-version", "1", "--confirm", "rg-demo"], "UNKNOWN_FLAG"],
+  ])("still refuses a %s before any fetch", (_name, argv, code) => {
+    const result = run([...argv, "--profile", "reader"]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain(`code: ${code}`);
+    expect(requests()).toEqual([]);
+  });
+
+  it("keeps the dedicated tag update gated on the same profile", () => {
+    const result = run(["tag", "update", "--profile", "reader", "-s", SUB, "--resource-id", TARGET, "--operation", "merge",
+      "--tags", "env=prod", "--execute"]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain("code: WRITES_DISABLED");
+    expect(requests()).toEqual([]);
   });
 });

@@ -5,8 +5,8 @@ import { AxiError } from "axi-sdk-js";
 import { KqlError, responseDiagnostics, responseInvalid, type KqlDiagnostic } from "./errors.js";
 import { resolveCredential } from "./auth.js";
 import { tokenEnvFor, type Resource, type ResolvedProfile } from "./config.js";
-import { enforceGates, type GateOptions } from "./gates.js";
-import { assertReadOnlyBoundary, classifyRequest } from "./policy.js";
+import { assertNotReadOnlyForced, enforceGates, type GateOptions } from "./gates.js";
+import { assertReadOnlyBoundary, classifyRequest, type RequestClass, type RequestShape } from "./policy.js";
 import { assertEffectAllows } from "./registry.js";
 import { workspaceCustomerIdCommand } from "./queries.js";
 import { REDACTED } from "./redact.js";
@@ -122,6 +122,30 @@ export async function sendRequest<T = unknown>(
   profile: ResolvedProfile,
   options: RequestOptions,
 ): Promise<ApiResponse<T>> {
+  return transmit<T>(profile, options, (shape, cls) => {
+    const execute = enforceGates(profile, shape, cls, options);
+    if ((cls === "write" || cls === "destructive") && !execute) {
+      throw new AxiError("write request requires explicit execution", "API_ERROR", [
+        "Review the command's dry run, then re-run it with --execute",
+      ]);
+    }
+  });
+}
+
+export async function sendPassthroughRequest<T = unknown>(
+  profile: ResolvedProfile,
+  options: RequestOptions,
+): Promise<ApiResponse<T>> {
+  return transmit<T>(profile, options, (shape, cls) => {
+    if (cls === "write" || cls === "destructive") assertNotReadOnlyForced(shape.method);
+  });
+}
+
+async function transmit<T>(
+  profile: ResolvedProfile,
+  options: RequestOptions,
+  authorize: (shape: RequestShape, cls: RequestClass) => void,
+): Promise<ApiResponse<T>> {
   options.signal?.throwIfAborted();
   const resource = options.resource ?? "arm";
   const method = (options.method ?? "GET").toUpperCase();
@@ -131,12 +155,7 @@ export async function sendRequest<T = unknown>(
   const isWrite = cls !== "read" && cls !== "query";
   assertReadOnlyBoundary(shape, cls);
   assertEffectAllows(cls);
-  const execute = enforceGates(profile, shape, cls, options);
-  if ((cls === "write" || cls === "destructive") && !execute) {
-    throw new AxiError("write request requires explicit execution", "API_ERROR", [
-      "Run `az-axi api` without --execute to review the dry run",
-    ]);
-  }
+  authorize(shape, cls);
 
   const credential = await resolveCredential(profile, resource, options.signal);
   const token = credential.header.replace(/^Bearer /, "");

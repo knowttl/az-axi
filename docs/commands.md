@@ -306,8 +306,9 @@ These diagnostic fields never print response values or validator messages.
 Storage XML is represented only as a string type.
 This envelope validation does not apply to generic `api` paging or commands with their own response handling.
 The shared client accepts empty bodies for non-list requests, including no-content responses.
-`WRITES_DISABLED` identifies either the forced `AZ_AXI_READ_ONLY` override or the profile write opt-in in its message.
-`READ_ONLY` blocks credential-returning actions; `PROVIDER_NOT_REGISTERED` asks the subscription owner to register the provider namespace named by Azure.
+`WRITES_DISABLED` identifies either the forced `AZ_AXI_READ_ONLY` override or, for named write commands, the profile write opt-in in its message.
+`api` passthrough writes are refused only by `AZ_AXI_READ_ONLY`; see [REST passthrough writes](safety.md#rest-passthrough-writes).
+`READ_ONLY` blocks credential-returning actions and Graph or Log Analytics writes; `PROVIDER_NOT_REGISTERED` asks the subscription owner to register the provider namespace named by Azure.
 
 Query input differs by path: `graph query --graph-query <kql>` (or `-q`) and `monitor log-analytics query --analytics-query <kql>` require flags; `rg query "<kql>"` and `logs query "<kql>"` accept positional KQL.
 All four accept `--file` or stdin.

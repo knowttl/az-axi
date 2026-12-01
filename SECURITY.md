@@ -12,7 +12,8 @@ This project does not promise fixes for older versions or a response deadline.
 
 ## Security boundaries and testing
 
-az-axi is read-only by default and supports explicitly gated writes.
+az-axi's named commands are read-only by default and support explicitly gated writes.
+The raw `api` passthrough sends ARM writes directly; only `AZ_AXI_READ_ONLY=1` refuses them.
 See the reference for [write safeguards](docs/safety.md#writes), [authentication](docs/configuration.md#authentication) and [metadata security boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
 Redaction recognizes defined secret patterns; it is not a guarantee that arbitrary output is safe to share.
 Inspect and sanitize diagnostics before disclosure.

@@ -21,9 +21,7 @@ type CliRunner = (args: string[], env?: Record<string, string>) => { status: num
 type Check = [string, () => boolean | string];
 type WriteOptions = Record<string, string | undefined> & { subscription: string; "resource-group": string };
 type SmokeOutput = {
-  id?: unknown; tags?: Record<string, string>; result?: unknown; code?: unknown;
-  dryRun?: unknown; noop?: unknown; changes?: unknown; etag?: unknown; protection?: unknown;
-  summary?: { name?: unknown }; lockWarning?: unknown; help?: string[];
+  id?: unknown; tags?: Record<string, string>; status?: unknown; code?: unknown; etag?: unknown;
   profile?: unknown; profiles?: { name?: unknown; writes?: unknown }[];
 };
 type ApiResult = { exit: number | null; output: SmokeOutput };
@@ -84,32 +82,38 @@ export function writeChecks(options: WriteOptions | undefined, azAxi: CliRunner)
     const r = azAxi(["api", method, path, "--api-version", version, ...extra], env);
     return { exit: r.status, output: decode(r.stdout) as SmokeOutput };
   };
-  const success = (r: ApiResult, result: string) => r.exit === 0 && r.output.result === result;
+  const sent = (r: ApiResult) => r.exit === 0 && typeof r.output.status === "number" && r.output.status >= 200 && r.output.status < 300;
   const blocked = (r: ApiResult, code: string) => r.exit === (code === "PRECONDITION_FAILED" ? 1 : 2) && r.output.code === code;
+  const sameTags = (a: Record<string, string>, b: Record<string, string>) =>
+    Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => b[key] === value);
+
+  function current(path: string, version: string) {
+    const r = api("GET", path, version, ["--full"]);
+    if (r.exit !== 0 || typeof r.output.id !== "string" || r.output.id.toLowerCase() !== path.toLowerCase()) return undefined;
+    const tags = r.output.tags ?? {};
+    if (typeof tags !== "object" || Array.isArray(tags) || tags === null ||
+        Object.values(tags).some((value) => typeof value !== "string" || value === "***redacted***")) return undefined;
+    const etag = typeof r.output.etag === "string" && r.output.etag.trim() && r.output.etag !== "*" ? r.output.etag : undefined;
+    return { tags, etag };
+  }
 
   function tagsRoundTrip(path: string, version: string, requireEtag = false) {
-    const current = api("GET", path, version, ["--full"]);
-    if (current.exit !== 0 || typeof current.output.id !== "string" || current.output.id.toLowerCase() !== path.toLowerCase()) return false;
-    const tags = current.output.tags ?? {};
-    if (typeof tags !== "object" || Array.isArray(tags) || tags === null ||
-        Object.values(tags).some((value) => typeof value !== "string" || value === "***redacted***")) return false;
+    const before = current(path, version);
+    if (!before) return false;
+    const { tags, etag } = before;
     // PATCH replaces tags. Carry every existing tag forward and always change the test tag.
-    const body = ["--body", JSON.stringify({ tags: { ...tags, "axi-test": tags["axi-test"] === "1" ? "2" : "1" } })];
-    const preview = api("PATCH", path, version, body);
-    if (preview.exit !== 0 || preview.output.dryRun !== true || preview.output.noop === true ||
-        !Array.isArray(preview.output.changes) || preview.output.changes.length === 0) return false;
-    const etag = typeof preview.output.etag === "string" && preview.output.etag.trim() && preview.output.etag !== "*"
-      ? preview.output.etag : undefined;
+    const next = { ...tags, "axi-test": tags["axi-test"] === "1" ? "2" : "1" };
+    const body = ["--body", JSON.stringify({ tags: next })];
     etagChecks++;
     if (etag) ifMatchAvailable++;
     if (requireEtag && !etag) return "skip";
-    if (!blocked(api("PATCH", path, version, [...body, "--execute"], { AZ_AXI_READ_ONLY: "1" }), "WRITES_DISABLED")) return false;
-    const executed = api("PATCH", path, version, [...body, "--execute", ...(etag ? ["--if-match", etag] : [])]);
-    if (!success(executed, "done") || (!etag && executed.output.protection !== "review-to-execute protection was not used")) return false;
-    if (!success(api("PATCH", path, version, [...body, "--execute"]), "already in desired state (no-op)")) return false;
+    if (!blocked(api("PATCH", path, version, body, { AZ_AXI_READ_ONLY: "1" }), "WRITES_DISABLED")) return false;
+    if (!sent(api("PATCH", path, version, [...body, ...(etag ? ["--if-match", etag] : [])]))) return false;
+    const after = current(path, version);
+    if (!after || !sameTags(after.tags, next)) return false;
     if (etag) {
-      // The successful PATCH changed the target after review. Reverting with its old ETag must fail.
-      const stale = api("PATCH", path, version, ["--body", JSON.stringify({ tags }), "--execute", "--if-match", etag]);
+      // The successful PATCH changed the target after the read. Reverting with its old ETag must fail.
+      const stale = api("PATCH", path, version, ["--body", JSON.stringify({ tags }), "--if-match", etag]);
       if (!blocked(stale, "PRECONDITION_FAILED")) return false;
       ifMatchExercised++;
     }
@@ -117,7 +121,7 @@ export function writeChecks(options: WriteOptions | undefined, azAxi: CliRunner)
   }
 
   return [
-    ["writes: resource-group tag dry run, execute, no-op and read-only block", () => {
+    ["writes: resource-group tag passthrough write, read-only block and read-back", () => {
       tagPassed = tagsRoundTrip(rg, RESOURCE_GROUPS) === true;
       return tagPassed;
     }],
@@ -128,14 +132,8 @@ export function writeChecks(options: WriteOptions | undefined, azAxi: CliRunner)
       // GET and id comparison inside tagsRoundTrip confirm this exact pre-created target exists.
       const roundTrip = tagsRoundTrip(path, STORAGE_ACCOUNTS, true);
       if (roundTrip === false) return false;
-      const preview = api("DELETE", path, STORAGE_ACCOUNTS);
-      if (preview.exit !== 0 || preview.output.dryRun !== true || preview.output.summary?.name !== account ||
-          preview.output.lockWarning || (preview.output.help ?? []).some((hint) => hint.includes("Could not check"))) return false;
-      if (!blocked(api("DELETE", path, STORAGE_ACCOUNTS, ["--execute"]), "CONFIRM_REQUIRED")) return false;
-      const extra = ["--execute", "--confirm", account];
-      const etag = preview.output.etag;
-      if (typeof etag === "string" && etag.trim() && etag !== "*") extra.push("--if-match", etag);
-      if (!success(api("DELETE", path, STORAGE_ACCOUNTS, extra), "done")) return false;
+      if (!blocked(api("DELETE", path, STORAGE_ACCOUNTS, [], { AZ_AXI_READ_ONLY: "1" }), "WRITES_DISABLED")) return false;
+      if (!sent(api("DELETE", path, STORAGE_ACCOUNTS))) return false;
       return blocked(api("GET", path, STORAGE_ACCOUNTS), "NOT_FOUND");
     }],
     ["writes: If-Match / PRECONDITION_FAILED", () => {
@@ -209,8 +207,8 @@ const checks: Check[] = [
     const r = azAxi(["api", "/subscriptions", "--api-version", "2022-12-01"]);
     return r.status === 0 && (/value\[|count:/.test(r.stdout));
   }],
-  ["api: DELETE is blocked with WRITES_DISABLED", () => {
-    const r = azAxi(["api", "DELETE", "/subscriptions/x", "--api-version", "2022-12-01"], writes ? { AZ_AXI_READ_ONLY: "1" } : {});
+  ["api: AZ_AXI_READ_ONLY blocks DELETE with WRITES_DISABLED", () => {
+    const r = azAxi(["api", "DELETE", "/subscriptions/x", "--api-version", "2022-12-01"], { AZ_AXI_READ_ONLY: "1" });
     return r.status === 2 && r.stdout.includes("WRITES_DISABLED");
   }],
   ["dashboard: Defender and exposure sections", () => {

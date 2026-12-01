@@ -1507,7 +1507,7 @@ async function runUpdate(profile: ResolvedProfile, args: ReturnType<typeof parse
       selectors, timeoutMs, noWait: flagBool(args, "no-wait") });
   }
   const preview = await dryRun({ profile, resource: "arm", method: "PUT", path: selection.path, cls,
-    body: undefined, mergeBody, apiVersion: SENTINEL_INCIDENTS, ifMatch, selectors, full: flagBool(args, "full") });
+    body: undefined, mergeBody, apiVersion: SENTINEL_INCIDENTS, full: flagBool(args, "full") });
   return { ...preview, protection: UPDATE_PROTECTION,
     help: [`\`${command(typeof preview.etag === "string" ? preview.etag : ifMatch)}\``] };
 }
@@ -1554,7 +1554,7 @@ async function runCommentCreate(profile: ResolvedProfile, args: ReturnType<typeo
       selectors, timeoutMs, noWait: flagBool(args, "no-wait") });
   }
   const preview = await dryRun({ profile, resource: "arm", method: "PUT", path, cls,
-    body, apiVersion: SENTINEL_INCIDENTS, selectors, full: flagBool(args, "full") });
+    body, apiVersion: SENTINEL_INCIDENTS, full: flagBool(args, "full") });
   return { ...preview, protection: COMMENT_PROTECTION,
     help: [`\`${command}\``] };
 }

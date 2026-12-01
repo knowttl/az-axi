@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/lib/client.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/lib/client.js")>(),
   sendRequest: vi.fn(),
+  sendPassthroughRequest: vi.fn(),
   requestAll: vi.fn(),
   request: vi.fn(),
   requestStorageMetadata: vi.fn(),
@@ -58,7 +59,7 @@ import { run as runSentinel } from "../src/commands/sentinel.js";
 import { run as runTag } from "../src/commands/tag.js";
 import { run as runPassthrough } from "../src/commands/az.js";
 import { identityOf, resolveCredential, runAz } from "../src/lib/auth.js";
-import { request, requestAll, sendRequest } from "../src/lib/client.js";
+import { request, requestAll, sendPassthroughRequest, sendRequest } from "../src/lib/client.js";
 import { collapseHomeDirectory } from "../src/lib/paths.js";
 import {
   DEFENDER_ACTIVE_ALERT_COUNTS,
@@ -109,7 +110,7 @@ import {
   WORKSPACE,
   activityEvents,
   apiListResponse,
-  apiWriteState,
+  apiWriteResponse,
   apiWriteBody,
   configListProfiles,
   defenderAlertDetail,
@@ -137,6 +138,7 @@ import {
 } from "./samples.js";
 
 const sendMock = vi.mocked(sendRequest);
+const passthroughMock = vi.mocked(sendPassthroughRequest);
 const allMock = vi.mocked(requestAll);
 const identityMock = vi.mocked(identityOf);
 const credentialMock = vi.mocked(resolveCredential);
@@ -189,7 +191,7 @@ const CEILINGS: Record<string, number> = {
   exposure: 298,
   "logs query": 184,
   api: 135,
-  "api execute": 140,
+  "api write": 140,
   "az group show": 60,
   "storage container list": 93,
   "storage container show": 59,
@@ -276,6 +278,7 @@ beforeEach(() => {
   process.env.AZ_AXI_WRITE_LOG = join(dir, "writes.log");
   clearSubscriptionCache();
   sendMock.mockReset();
+  passthroughMock.mockReset();
   allMock.mockReset();
   vi.mocked(request).mockReset();
   identityMock.mockReset();
@@ -590,32 +593,28 @@ describe("token budgets", () => {
   });
 
   it("api stays under its ceiling", async () => {
-    sendMock.mockResolvedValue(ok(apiListResponse));
+    passthroughMock.mockResolvedValue(ok(apiListResponse));
     await expectUnderBudget(
       "api",
       await runApi(["GET", "/subscriptions", "--api-version", "2022-12-01"]),
     );
   });
 
-  it("api execute stays under its ceiling", async () => {
+  it("api write stays under its ceiling", async () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify(configListProfiles));
-    sendMock.mockResolvedValueOnce(ok(apiWriteState)).mockResolvedValueOnce({
-      ...ok({}), requestId: "req-write", correlationId: "corr-write",
-    });
+    passthroughMock.mockResolvedValueOnce(ok(apiWriteResponse));
     const result = await runApi(["PATCH", `/subscriptions/${SUB_A}/resourceGroups/rg-demo`, "--api-version", "2021-04-01",
-      "--profile", "sandbox", "--body", '{"tags":{"env":"prod"}}', "--execute"]);
-    await expectUnderBudget("api execute", { ...result, durationSec: 1 });
+      "--profile", "sandbox", "--body", '{"tags":{"env":"prod"}}']);
+    await expectUnderBudget("api write", result);
   });
 
-  it("api execute with a multiline body file stays under the existing ceiling", async () => {
+  it("api write with a multiline body file stays under the existing ceiling", async () => {
     writeFileSync(join(dir, "config.json"), JSON.stringify(configListProfiles));
     const bodyFile = join(dir, "body.json");
     writeFileSync(bodyFile, JSON.stringify(apiWriteBody, null, 2));
-    sendMock.mockResolvedValueOnce(ok(apiWriteState)).mockResolvedValueOnce({
-      ...ok({}), requestId: "req-write", correlationId: "corr-write",
-    });
+    passthroughMock.mockResolvedValueOnce(ok(apiWriteResponse));
     const result = await runApi(["PATCH", `/subscriptions/${SUB_A}/resourceGroups/rg-demo`, "--api-version", "2021-04-01",
-      "--profile", "sandbox", "--body-file", bodyFile, "--execute"]);
-    await expectUnderBudget("api execute", { ...result, durationSec: 1 });
+      "--profile", "sandbox", "--body-file", bodyFile]);
+    await expectUnderBudget("api write", result);
   });
 });

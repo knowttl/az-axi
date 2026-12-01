@@ -54,11 +54,11 @@ Example configuration, with writes disabled:
 | `auth` | Required: `az` or `token` |
 | `tenantId` | Tenant passed to Azure CLI token acquisition |
 | `managementGroup` | Default Resource Graph scope |
-| `subscriptions` | Default read scope; absent/empty means all accessible subscriptions; also the fixed write allowlist when writes are enabled |
+| `subscriptions` | Default read scope; absent/empty means all accessible subscriptions; also the fixed named-write allowlist when writes are enabled |
 | `workspaces` | Alias to Log Analytics workspace customer GUID, not ARM resource ID |
 | `armToken`, `logsToken`, `graphToken`, `storageToken`, `vaultToken`, `registryToken` | SecretRefs, defaulting to the corresponding `AZ_AXI_<RESOURCE>_TOKEN` env variable |
 | `description` | Profile description |
-| `allowWrites` | Human-edited write opt-in, requiring non-empty subscriptions; see [Writes](safety.md#writes) |
+| `allowWrites` | Human-edited opt-in for named write commands, requiring non-empty subscriptions; `api` passthrough writes do not use it; see [Writes](safety.md#writes) |
 
 Native selectors include `--profile`, `--tenant`, `--subscription`, `--management-group` and `--config`.
 Read scope resolves from flags, then the selected profile.
@@ -110,8 +110,8 @@ SecretRefs may name additional variables explicitly.
 | `AZ_AXI_STORAGE_TOKEN` | Default native storage token variable for `https://storage.azure.com/` |
 | `AZ_AXI_VAULT_TOKEN` | Default native Key Vault token variable for `https://vault.azure.net/` |
 | `AZ_AXI_REGISTRY_TOKEN` | Default native ACR token variable for `https://containerregistry.azure.net` |
-| `AZ_AXI_READ_ONLY` | `1` or `true` blocks writes; `0`, `false` or unset is off (case-insensitive); any other value fails with `CONFIG_INVALID` |
-| `AZ_AXI_WRITE_LOG` | Write log path override |
+| `AZ_AXI_READ_ONLY` | `1` or `true` blocks every write, including `api` passthrough writes; `0`, `false` or unset is off (case-insensitive); any other value fails with `CONFIG_INVALID` |
+| `AZ_AXI_WRITE_LOG` | Named-write log path override |
 | `NODE_EXTRA_CA_CERTS` | PEM root CA file for Node.js on networks with TLS-inspecting proxies |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix roots; defaults are `~/.config` and `~/.local/state`; ignored on Windows |
 | `APPDATA`, `LOCALAPPDATA` | Windows roots; fall back to `~/AppData/Roaming` and `~/AppData/Local` |

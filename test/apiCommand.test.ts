@@ -6,13 +6,13 @@ vi.mock("../src/lib/stdin.js", () => ({ readStdinIfPiped: vi.fn().mockResolvedVa
 
 vi.mock("../src/lib/client.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/lib/client.js")>(),
-  sendRequest: vi.fn(),
+  sendPassthroughRequest: vi.fn(),
 }));
 
 import { run } from "../src/commands/api.js";
-import { sendRequest } from "../src/lib/client.js";
+import { sendPassthroughRequest } from "../src/lib/client.js";
 
-const sendMock = vi.mocked(sendRequest);
+const sendMock = vi.mocked(sendPassthroughRequest);
 
 let dir: string;
 const ENV_KEYS = ["AZ_AXI_CONFIG", "AZ_AXI_PROFILE", "AZ_AXI_SUBSCRIPTION", "AZ_AXI_TENANT"];
@@ -157,12 +157,6 @@ describe("api escape hatch", () => {
     expect(help).not.toContain("api-version");
   });
 
-  it("refuses writes through the gates and secrets as read-only, before sending", async () => {
-    await expect(run(["DELETE", "/x", "--api-version", "1"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
-    await expect(run(["POST", "/x/listKeys", "--api-version", "1"])).rejects.toMatchObject({ code: "READ_ONLY" });
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
   it("rejects bad usage", async () => {
     sendMock.mockResolvedValue(ok({}));
     await expect(run([])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
@@ -172,5 +166,8 @@ describe("api escape hatch", () => {
     await expect(run(["/x", "--api-version", "1", "--body", "not-json"])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(run(["/x", "--api-version", "1", "--limit", "0"])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(run(["/x", "--bogus", "1"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
+    await expect(run(["DELETE", "/x", "--api-version", "1", "--execute"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
+    await expect(run(["DELETE", "/x", "--api-version", "1", "--confirm", "x"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
+    expect(sendMock).not.toHaveBeenCalled();
   });
 });

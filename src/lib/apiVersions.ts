@@ -235,7 +235,7 @@ export const SENTINEL_DATA_CONNECTORS = "2025-09-01";
 
 /**
  * Management locks, list by scope (`GET /{scope}/providers/Microsoft.Authorization/locks`).
- * Used by dry runs to warn about locks on a delete target.
+ * Used by `lock list`.
  *
  * Value: 2020-05-01. Newer stable: none.
  * Spec: resources/resource-manager/Microsoft.Authorization/locks/stable/2020-05-01/locks.json

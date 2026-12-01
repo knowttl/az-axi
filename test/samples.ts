@@ -561,8 +561,8 @@ export const apiListResponse = {
   ],
 };
 
-// source: Resource Groups - Get, resources/resource-manager/Microsoft.Resources@2021-04-01 (synthetic).
-export const apiWriteState = { name: "rg-demo", location: "westus", tags: { env: "dev" } };
+// source: Resource Groups - Update response, resources/resource-manager/Microsoft.Resources@2021-04-01 (synthetic).
+export const apiWriteResponse = { name: "rg-demo", location: "westus", tags: { env: "prod" } };
 export const apiWriteBody = { tags: { env: "prod" } };
 
 // Dashboard alert-count rows for the home command (Resource Graph shape).
