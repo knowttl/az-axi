@@ -3,6 +3,18 @@
 All notable changes to az-axi are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.18](https://github.com/knowttl/az-axi/compare/v0.1.17...v0.1.18) (2026-12-01)
+
+
+### Features
+
+* allow direct ARM writes through the API passthrough ([#141](https://github.com/knowttl/az-axi/issues/141)) ([27360b6](https://github.com/knowttl/az-axi/commit/27360b60ebd1cf3a922ac52ffd0d0fb63668e1b9))
+
+
+### Bug Fixes
+
+* reject redaction markers embedded in tag merge values ([#136](https://github.com/knowttl/az-axi/issues/136)) ([548bb78](https://github.com/knowttl/az-axi/commit/548bb7817d078fdf663d5c16932fc091aea4ff06))
+
 ## [0.1.17](https://github.com/knowttl/az-axi/compare/v0.1.16...v0.1.17) (2026-10-31)
 
 
