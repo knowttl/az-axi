@@ -209,9 +209,10 @@ The guard runs from the installed package without a source checkout, using pinne
 Setup repairs the documented legacy source-checkout guard command and preserves unrelated hooks and settings.
 Invalid Claude settings stop setup without overwriting them.
 The approval guard is specific to Claude Code; Codex and OpenCode retain their session context integrations.
-The hook requests human approval with the full command when shell text contains a recognizable az-axi invocation and either `--execute` evidence or an `api` invocation with a POST, PUT, PATCH or DELETE method before the request path.
+The hook requests human approval with the full command when shell text contains a recognizable az-axi invocation and either `--execute` evidence or a POST, PUT, PATCH or DELETE word anywhere after `api`.
 It handles quoted words, paths, `env`, `npx` and chained commands, and scans raw/normalized ambiguous shell text without running it.
 Ambiguous assignments, arrays, pipelines, here-documents and escaped/ANSI-quoted text may prompt on unrelated literal text such as `--execute-later`; even `--execute=false` prompts.
+For `api`, the guard deliberately over-prompts: a write-method word in a flag value, such as `--profile delete`, also prompts.
 This Bash hook does not cover PowerShell, other tools, aliases or dynamically assembled commands without recognizable invocation/flag text.
 Use an interactive session with permission prompts enabled.
 After installation or hook upgrades, verify that harmless `az-axi api --help --execute` and `az-axi api DELETE --help` request approval and `az-axi --help` does not.

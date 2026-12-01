@@ -126,6 +126,13 @@ describe("Claude Code Bash write guard", () => {
     "az-axi api PATCH /target --body \"$(cat body.json)\"",
     "bash -c 'az-axi api DELETE /target'",
     "printf -- 'DELETE\\n' | xargs az-axi api",
+    "az-axi api --body-file > /tmp/log body.json PATCH /target",
+    "az-axi api --body-file 2> /tmp/log /tmp/body.json DELETE /target",
+    "az-axi api --raw false PUT /target",
+    "az-axi api GET /target --query '$filter=name eq delete'",
+    "az-axi api GET /target --body '{\"action\":\"delete\"}'",
+    "az-axi api --profile delete GET /target",
+    "az-axi api --profile=delete GET /target && az-axi api --config /tmp/config GET /other",
   ])("asks with the complete original command: %s", (command) => {
     expect(JSON.parse(hook(bash(command)))).toEqual({
       hookSpecificOutput: {
@@ -138,12 +145,8 @@ describe("Claude Code Bash write guard", () => {
     "az-axi sub list",
     "az-axi api GET /target",
     "az-axi api /subscriptions --api-version 2022-12-01",
-    "az-axi api GET /target --query '$filter=name eq delete'",
-    "az-axi api GET /target --body '{\"action\":\"delete\"}'",
     "az-axi api GET /target --query 'name eq delete'",
-    "az-axi api --profile delete GET /target",
     "az-axi api --query 'name DELETE' GET /target",
-    "az-axi api --profile=delete GET /target && az-axi api --config /tmp/config GET /other",
     "az-axi tag update --operation delete --tags old; az-axi api GET /target",
     "az-axi sub list; other-tool api DELETE /target",
     "other-tool api DELETE /target",

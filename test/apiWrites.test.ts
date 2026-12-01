@@ -29,6 +29,14 @@ describe("api passthrough writes", () => {
     expect(requests()).toEqual([{ method: "PATCH", url: `https://management.azure.com${TARGET}?api-version=1`, body: {}, ifMatch: '"reviewed"' }]);
   });
 
+  it("tells a stale If-Match write to read the resource again, not to re-run a dry run", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ error: { code: "PreconditionFailed", message: "etag" } }, 412)));
+    await expect(run(["PATCH", TARGET, "--api-version", "1", "--body", "{}", "--if-match", '"stale"'])).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED", suggestions: expect.arrayContaining([expect.stringContaining("For api, GET the resource again for a fresh ETag")]),
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["Microsoft.Compute/virtualMachines/vm1", "redeploy"],
     ["Microsoft.Compute/virtualMachineScaleSets/scale1", "delete"],
@@ -149,6 +157,13 @@ describe("api passthrough writes", () => {
     ["Microsoft.Web/sites/app1/config/connectionstrings", "list"],
     ["Microsoft.Web/sites/app1/slots/staging/config/appsettings", "list"],
     ["Microsoft.Web/sites/app1/slots/staging/config/connectionstrings", "list"],
+    ["Microsoft.AppConfiguration/configurationStores/store1", "regenerateKey"],
+    ["Microsoft.ApiManagement/service/apim1/namedValues/value1", "listValue"],
+    ["Microsoft.ApiManagement/service/apim1/workspaces/workspace1/namedValues/value1", "listValue"],
+    ["Microsoft.NotificationHubs/namespaces/notify1", "pnsCredentials"],
+    ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1", "pnsCredentials"],
+    ["Microsoft.Compute/disks/disk1", "beginGetAccess"],
+    ["Microsoft.Compute/snapshots/snapshot1", "beginGetAccess"],
   ])("never sends the credential action %s/%s", async (resource, action) => {
     vi.stubEnv("AZ_AXI_ARM_TOKEN", undefined);
     const representations = [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`];

@@ -502,7 +502,8 @@ function translateError(ctx: ErrorContext): AxiError {
   }
   if (status === 412) {
     return fail(message || "precondition failed", "PRECONDITION_FAILED", [
-      "The resource changed since the dry run (If-Match did not match): re-run the dry run before retrying",
+      "The resource changed since it was read (If-Match did not match)",
+      "For api, GET the resource again for a fresh ETag; for a named write, re-run its dry run before retrying",
     ]);
   }
   if (status === 429 || status === 503) {

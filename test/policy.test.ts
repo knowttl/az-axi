@@ -102,6 +102,13 @@ const CLASSIFICATION: Row[] = [
   ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/config/connectionstrings/list`, "secret"],
   ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/slots/staging/config/appsettings/list`, "secret"],
   ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/slots/staging/config/connectionstrings/list`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.AppConfiguration/configurationStores/store1/regenerateKey`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.ApiManagement/service/apim1/namedValues/value1/listValue`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.ApiManagement/service/apim1/workspaces/workspace1/namedValues/value1/listValue`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.NotificationHubs/namespaces/notify1/pnsCredentials`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1/pnsCredentials`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.Compute/disks/disk1/beginGetAccess`, "secret"],
+  ["arm", "POST", `${RG}/providers/Microsoft.Compute/snapshots/snapshot1/beginGetAccess`, "secret"],
   ["arm", "POST", `${RG}/providers/Microsoft.DocumentDB/databaseAccounts/account1/regenerateKey`, "destructive"],
   ["arm", "PUT", `${RG}/providers/Microsoft.Web/sites/app1/config/appsettings`, "write"],
   ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/config/web/list`, "write"],
@@ -200,6 +207,9 @@ describe("policy rule lists", () => {
       "readonlykeys",
       "listCallbackUrl",
       "retrieveBootDiagnosticsData",
+      "listValue",
+      "pnsCredentials",
+      "beginGetAccess",
     ]);
     expect(SECRET_PARAMETER_ACTIONS).toEqual(["createQueryKey", "regenerateAdminKey"]);
     expect(DESTRUCTIVE_ACTIONS).toEqual([

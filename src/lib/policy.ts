@@ -40,6 +40,9 @@ export const SECRET_ACTIONS: readonly string[] = [
   "readonlykeys",
   "listCallbackUrl",
   "retrieveBootDiagnosticsData",
+  "listValue",
+  "pnsCredentials",
+  "beginGetAccess",
 ];
 
 export const SECRET_PARAMETER_ACTIONS: readonly string[] = ["createQueryKey", "regenerateAdminKey"];
@@ -176,6 +179,7 @@ function touchesNsgSecurityRule(s: string[]): boolean {
 }
 
 const KEY_ROTATION_TYPES = new Set([
+  "microsoft.appconfiguration/configurationstores",
   "microsoft.storage/storageaccounts",
   "microsoft.cache/redis",
   "microsoft.cache/redisenterprise",
