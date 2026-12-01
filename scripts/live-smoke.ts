@@ -132,7 +132,8 @@ export function writeChecks(options: WriteOptions | undefined, azAxi: CliRunner)
       const roundTrip = tagsRoundTrip(path, STORAGE_ACCOUNTS, true);
       if (roundTrip === false) return false;
       if (!blocked(api("DELETE", path, STORAGE_ACCOUNTS, [], { AZ_AXI_READ_ONLY: "1" }), "WRITES_DISABLED")) return false;
-      if (!sent(api("DELETE", path, STORAGE_ACCOUNTS))) return false;
+      const deleted = api("DELETE", path, STORAGE_ACCOUNTS);
+      if (deleted.exit !== 0 || deleted.output.status !== 200) return false;
       return blocked(api("GET", path, STORAGE_ACCOUNTS), "NOT_FOUND");
     }],
     ["writes: If-Match / PRECONDITION_FAILED", () => {

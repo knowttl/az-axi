@@ -99,6 +99,7 @@ Find the file with `az-axi config path`; no az-axi command enables writes, and i
 The raw `api` passthrough is the exception: it sends ARM writes directly, as described in [REST passthrough writes](#rest-passthrough-writes).
 Writes are limited to ARM; Graph and Log Analytics support reads and reviewed queries only.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
+Besides the named list in the request policy, any POST action whose name starts with list, regenerate, generate, get, retrieve, rotate or reset and ends with key, secret, credential, password, token or SAS (singular or plural) is treated as credential-returning, so every key rotation is refused.
 The [request policy](../src/lib/policy.ts) owns classification and the secret/destructive action lists.
 
 For named write or destructive commands, gates run in order:

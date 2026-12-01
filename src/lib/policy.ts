@@ -51,10 +51,6 @@ export const SECRET_PARAMETER_ACTIONS: readonly string[] = ["createQueryKey", "r
 export const DESTRUCTIVE_ACTIONS: readonly string[] = [
   "delete",
   "purge",
-  "regenerateKey",
-  "regenerateKeys",
-  "regeneratePrimaryKey",
-  "regenerateSecondaryKey",
   "revoke",
   "deallocate",
   "powerOff",
@@ -178,33 +174,12 @@ function touchesNsgSecurityRule(s: string[]): boolean {
     s[i + 1] === "microsoft.network" && s[i + 2] === "networksecuritygroups" && s[i + 4] === "securityrules");
 }
 
-const KEY_ROTATION_TYPES = new Set([
-  "microsoft.appconfiguration/configurationstores",
-  "microsoft.storage/storageaccounts",
-  "microsoft.cache/redis",
-  "microsoft.cache/redisenterprise",
-  "microsoft.cognitiveservices/accounts",
-  "microsoft.eventgrid/domains",
-  "microsoft.eventgrid/topics",
-  "microsoft.maps/accounts",
-  "microsoft.signalrservice/signalr",
-  "microsoft.signalrservice/webpubsub",
-]);
-const KEY_ROTATION_NAMESPACES = new Set([
-  "microsoft.eventhub", "microsoft.notificationhubs", "microsoft.relay", "microsoft.servicebus",
-]);
+const CREDENTIAL_ACTION = /^(?:list|regenerate|generate|get|retrieve|rotate|reset)\w*(?:keys?|secrets?|credentials?|passwords?|tokens?|sas)$/;
 
 function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
-  const last = s.at(-1);
   if (s[0] !== "subscriptions" || s[2] !== "resourcegroups" || s[4] !== "providers") return false;
   const provider = s[5];
   const type = s[6];
-  if (verb === "POST") {
-    if (last === "regeneratekey") return KEY_ROTATION_TYPES.has(`${provider}/${type}`);
-    if (last === "regeneratekeys") {
-      return type === "namespaces" && KEY_ROTATION_NAMESPACES.has(provider ?? "") && s.at(-3) === "authorizationrules";
-    }
-  }
   if (provider !== "microsoft.web" || type !== "sites") return false;
   const route = s.slice(s[8] === "slots" ? 10 : 8);
   if (verb === "POST") {
@@ -224,7 +199,7 @@ export function classifyRequest({ resource, method, path }: RequestShape): Reque
     if (isQueryPost(resource, s)) return "query";
     if (resource === "arm" && isSentinelIncidentRelatedRead(s)) return "query";
     if (resource === "arm" && isPolicyStateQueryRead(s)) return "query";
-    if (SECRET_SET.has(last) || (resource === "arm" && isCredentialAction(s, verb))) return "secret";
+    if (SECRET_SET.has(last) || CREDENTIAL_ACTION.test(last) || (resource === "arm" && isCredentialAction(s, verb))) return "secret";
     if (s[s.length - 6] === "providers" && s[s.length - 5] === "microsoft.search" &&
         s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(s[s.length - 2] ?? "")) return "secret";
     if (DESTRUCTIVE_SET.has(last)) return "destructive";

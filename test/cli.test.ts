@@ -115,6 +115,7 @@ describe("end to end with a stubbed network", () => {
         AZ_AXI_ARM_TOKEN: TOKEN,
         AZ_AXI_LOGS_TOKEN: TOKEN,
         AZ_AXI_GRAPH_TOKEN: TOKEN,
+        AZ_AXI_READ_ONLY: "0",
         ...env,
       },
     });

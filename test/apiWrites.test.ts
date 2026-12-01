@@ -40,7 +40,7 @@ describe("api passthrough writes", () => {
   it.each([
     ["Microsoft.Compute/virtualMachines/vm1", "redeploy"],
     ["Microsoft.Compute/virtualMachineScaleSets/scale1", "delete"],
-    ["Microsoft.ApiManagement/service/apim1/subscriptions/client1", "regeneratePrimaryKey"],
+    ["Microsoft.Compute/virtualMachines/vm1", "powerOff"],
     ["Microsoft.Authorization/locks", "lock1"],
   ])("sends destructive %s/%s without confirmation", async (resource, action) => {
     const method = resource.endsWith("locks") ? "DELETE" : "POST";
@@ -158,6 +158,15 @@ describe("api passthrough writes", () => {
     ["Microsoft.EventGrid/domains/domain1", "regenerateKey"],
     ["Microsoft.EventGrid/topics/topic1", "regenerateKey"],
     ["Microsoft.Maps/accounts/account1", "regenerateKey"],
+    ["Microsoft.EventGrid/namespaces/namespace1", "regenerateKey"],
+    ["Microsoft.EventGrid/namespaces/namespace1/topics/topic1", "regenerateKey"],
+    ["Microsoft.EventGrid/partnerNamespaces/partner1", "regenerateKey"],
+    ["Microsoft.Batch/batchAccounts/batch1", "regenerateKeys"],
+    ["Microsoft.Communication/communicationServices/comms1", "regenerateKey"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "listAuthKeys"],
+    ["Microsoft.DataFactory/factories/factory1/integrationRuntimes/runtime1", "regenerateAuthKey"],
+    ["Microsoft.Synapse/workspaces/workspace1/integrationRuntimes/runtime1", "listAuthKeys"],
+    ["Microsoft.DocumentDB/databaseAccounts/account1", "regenerateKey"],
     ["Microsoft.NotificationHubs/namespaces/notify1/authorizationRules/rule1", "regenerateKeys"],
     ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1/authorizationRules/rule1", "regenerateKeys"],
     ["Microsoft.SignalRService/signalR/service1", "regenerateKey"],

@@ -29,10 +29,11 @@ function cli(flags: string[], input = "", path = TARGET, method = "PATCH", readO
     cwd: ROOT, encoding: "utf8", input, env: { ...process.env, AZ_AXI_CONFIG: join(dir, "config.json"),
       AZ_AXI_ARM_TOKEN: "offline-body-test-token", AZ_AXI_PROFILE: "", AZ_AXI_TENANT: "", AZ_AXI_SUBSCRIPTION: "",
       AZ_AXI_READ_ONLY: readOnly, AZ_AXI_WRITE_LOG: join(dir, "writes.log"), AZ_AXI_TEST_OUTCOME: "sync",
-      AZ_AXI_TEST_CAPTURE_BODY: "1", AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl") },
+      AZ_AXI_TEST_CAPTURE_BODY: "1", AZ_AXI_TEST_CAPTURE_URL: "1", AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl") },
   });
 }
-function requests(): Array<{ method: string; body?: unknown; ifMatch?: string }> {
+const arm = (path: string) => `https://management.azure.com${path}?api-version=1`;
+function requests(): Array<{ method: string; url: string; body?: unknown; ifMatch?: string }> {
   const path = join(dir, "requests.jsonl");
   return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
 }
@@ -51,7 +52,7 @@ describe("built API body inputs, offline only", () => {
     const result = cli(flags, form === "stdin" ? input : "", `${TARGET}/providers/Microsoft.Resources/deployments/demo`, "PUT");
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(decode(result.stdout)).toEqual({ status: 200 });
-    expect(requests()).toEqual([{ method: "PUT", body }]);
+    expect(requests()).toEqual([{ method: "PUT", url: arm(`${TARGET}/providers/Microsoft.Resources/deployments/demo`), body }]);
     expect(existsSync(join(dir, "writes.log"))).toBe(false);
   });
 
@@ -62,7 +63,7 @@ describe("built API body inputs, offline only", () => {
     writeFileSync(file, '{"tags":{"env":"selected"}}');
     const sent = cli(["--body-file", file]);
     expect(sent.status, sent.stdout + sent.stderr).toBe(0);
-    expect(requests()).toEqual([{ method: "PATCH", body: { tags: { env: "selected" } } }]);
+    expect(requests()).toEqual([{ method: "PATCH", url: arm(TARGET), body: { tags: { env: "selected" } } }]);
   });
 
   it("rejects a whitespace-only body-file value before requests", () => {
@@ -77,10 +78,10 @@ describe("built API body inputs, offline only", () => {
     const written = cli([...flags, "--if-match", '"reviewed"'], input);
     expect(written.status, written.stdout + written.stderr).toBe(0);
     expect(decode(written.stdout)).toEqual({ status: 200 });
-    expect(requests()).toEqual([{ method: "PATCH", body: JSON.parse(BODY), ifMatch: '"reviewed"' }]);
+    expect(requests()).toEqual([{ method: "PATCH", url: arm(TARGET), body: JSON.parse(BODY), ifMatch: '"reviewed"' }]);
     const query = cli(flags, input, "/providers/Microsoft.ResourceGraph/resources", "POST");
     expect(query.status, query.stdout + query.stderr).toBe(0);
-    expect(requests().at(-1)).toEqual({ method: "POST", body: JSON.parse(BODY) });
+    expect(requests().at(-1)).toEqual({ method: "POST", url: arm("/providers/Microsoft.ResourceGraph/resources"), body: JSON.parse(BODY) });
   });
 
   it.each(["file", "stdin"])("keeps only the read-only switch and credential block for %s", (form) => {
@@ -102,9 +103,9 @@ describe("built API body inputs, offline only", () => {
     ];
     sent.forEach((result) => expect(result.status, result.stdout + result.stderr).toBe(0));
     expect(requests()).toEqual([
-      { method: "PATCH", body: JSON.parse(BODY) },
-      { method: "PATCH", body: JSON.parse(BODY) },
-      { method: "DELETE", body: JSON.parse(BODY) },
+      { method: "PATCH", url: arm(TARGET), body: JSON.parse(BODY) },
+      { method: "PATCH", url: arm(TARGET.replace(SUB, "00000000-0000-0000-0000-000000000022")), body: JSON.parse(BODY) },
+      { method: "DELETE", url: arm(TARGET), body: JSON.parse(BODY) },
     ]);
     expect(existsSync(join(dir, "writes.log"))).toBe(false);
   });
