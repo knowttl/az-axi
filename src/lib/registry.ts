@@ -581,7 +581,7 @@ const HELP_TEXT = {
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
     "ARM writes (POST, PUT, PATCH, DELETE) are sent once as given: no profile opt-in, preview, --confirm or write log.",
-    "--if-match sends an If-Match header. A 201/202 response returns operationUrl and an op status command; it is not polled.",
+    "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
     "$AZ_AXI_READ_ONLY=1 refuses every write. Credential-returning actions and graph or logs writes are always refused.",
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",

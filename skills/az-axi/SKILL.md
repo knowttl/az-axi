@@ -73,7 +73,8 @@ RBAC, Resource Graph, Log Analytics and Sentinel related reads may use read POST
 Azure writes include `security alert update` (also `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create`.
 Generic `api` is policy-dependent and must not be allowlisted wholesale; `config init` and `setup hooks` change local files.
 Write previews are outside the read allowlist; named write execution needs profile write gates, human approval and `--execute`, plus confirmation for destructive operations.
-`api` POST, PUT, PATCH and DELETE requests to ARM are sent directly; only `AZ_AXI_READ_ONLY=1` refuses them.
+`api` sends ARM writes directly unless `AZ_AXI_READ_ONLY=1`.
+Credential-returning actions and writes to Microsoft Graph or Log Analytics are always refused.
 
 ### Help and failures
 

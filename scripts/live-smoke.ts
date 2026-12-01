@@ -112,7 +112,6 @@ export function writeChecks(options: WriteOptions | undefined, azAxi: CliRunner)
     const after = current(path, version);
     if (!after || !sameTags(after.tags, next)) return false;
     if (etag) {
-      // The successful PATCH changed the target after the read. Reverting with its old ETag must fail.
       const stale = api("PATCH", path, version, ["--body", JSON.stringify({ tags }), "--if-match", etag]);
       if (!blocked(stale, "PRECONDITION_FAILED")) return false;
       ifMatchExercised++;
@@ -181,9 +180,7 @@ const checks: Check[] = [
     const r = azAxi(["doctor"]);
     return /,(user|servicePrincipal|managedIdentity|token),/.test(r.stdout);
   }],
-  [writes ? "doctor: write status is enabled for the selected profile" : "doctor: write status is disabled by default", () => {
-    return doctorWrites(writes ? "ENABLED for " : "disabled (");
-  }],
+  ...(writes ? [] : [["doctor: write status is disabled by default", () => doctorWrites("disabled (")]] satisfies Check[]),
   ["doctor: AZ_AXI_READ_ONLY forces read-only", () => {
     return doctorWrites("disabled (AZ_AXI_READ_ONLY)", { AZ_AXI_READ_ONLY: "1" });
   }],

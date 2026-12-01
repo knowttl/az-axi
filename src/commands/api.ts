@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { AxiError } from "axi-sdk-js";
 import { assertKnownFlags, flagBool, flagList, flagNumber, flagString, flagText, parseArgs } from "../lib/args.js";
-import { sendPassthroughRequest, type ApiResponse } from "../lib/client.js";
+import { buildUrl, sendPassthroughRequest, type ApiResponse } from "../lib/client.js";
 import { profileFromArgs } from "../lib/context.js";
-import { operationUrls, opStatusCommand } from "../lib/lro.js";
+import { assertOperationUrl, operationUrls, opStatusCommand } from "../lib/lro.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 import { readStdinIfPiped } from "../lib/stdin.js";
 import { countLine, pickFields, truncate } from "../lib/format.js";
+import { classifyRequest } from "../lib/policy.js";
 import { commandFlags, commandMeta } from "../lib/registry.js";
 import type { Resource, ResolvedProfile } from "../lib/config.js";
 
@@ -61,12 +62,17 @@ function truncateDeep(value: unknown, full: boolean): unknown {
   return value;
 }
 
-function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile): Record<string, unknown> {
-  if (response.status !== 201 && response.status !== 202) return {};
+function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile) {
   const urls = operationUrls(response);
-  const operationUrl = urls.asyncOperationUrl ?? urls.locationUrl;
-  if (!operationUrl) return {};
-  return { operationUrl, help: [`\`${opStatusCommand(operationUrl, profile)}\``] };
+  const candidate = urls.asyncOperationUrl ?? urls.locationUrl;
+  if (!candidate) return undefined;
+  try {
+    buildUrl({ path: assertOperationUrl(candidate) });
+  } catch (error) {
+    if (error instanceof AxiError && error.code === "VALIDATION_ERROR") return undefined;
+    throw error;
+  }
+  return { operationUrl: candidate, help: [`\`${opStatusCommand(candidate, profile)}\``] };
 }
 
 export async function run(argv: string[]): Promise<Record<string, unknown>> {
@@ -163,19 +169,20 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   }
 
   const profile = profileFromArgs(args);
-  const ifMatch = flagText(args, "if-match");
+  const url = buildUrl({ resource, path, query, apiVersion });
+  const cls = classifyRequest({ resource, method, path: new URL(url).pathname });
+  const isWrite = resource === "arm" && (cls === "write" || cls === "destructive");
 
   const first = await sendPassthroughRequest<unknown>(profile, {
     method,
     resource,
-    path,
-    query,
+    path: url,
     body,
-    apiVersion,
-    ifMatch,
+    ifMatch: isWrite ? flagText(args, "if-match") : undefined,
     raw: rawFlag,
   });
-  const operation = operationFields(first, profile);
+  const acceptedWrite = isWrite && (first.status === 201 || first.status === 202);
+  const operation = acceptedWrite ? operationFields(first, profile) : undefined;
 
   if (rawFlag || typeof first.body === "string") {
     const text = typeof first.body === "string" ? first.body : JSON.stringify(first.body);
@@ -196,6 +203,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     return {
       status: first.status,
       ...(asRecord ? (truncateDeep(asRecord, full) as Record<string, unknown>) : { body: first.body }),
+      ...(isWrite ? { status: first.status } : {}),
       ...operation,
     };
   }
@@ -203,7 +211,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   let rows: unknown[] = [...value];
   let nextLink: string | undefined =
     typeof asRecord?.["nextLink"] === "string" ? (asRecord?.["nextLink"] as string) : undefined;
-  if (all && nextLink) {
+  if (all && nextLink && !acceptedWrite) {
     for (let page = 1; page < MAX_PAGES && nextLink; page++) {
       const link: string = nextLink;
       const pageBody = await sendPassthroughRequest<{ value?: unknown[]; nextLink?: string }>(profile, {
@@ -222,8 +230,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     ? pickFields(shaped as Array<Record<string, unknown>>, fields)
     : shaped;
 
-  const help: string[] = [];
-  if (nextLink && !all) {
+  const help: string[] = operation?.help ?? [];
+  if (nextLink && !all && !acceptedWrite) {
     help.push(
       morePagesHint({
         method,
@@ -235,7 +243,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
         bodyFile: bodyFile ?? (piped !== undefined ? "<body-file>" : undefined),
       }),
     );
-  } else if (nextLink) {
+  } else if (nextLink && !acceptedWrite) {
     help.push("More pages exist but paging stopped at the page cap");
   }
 
@@ -249,6 +257,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     status: first.status,
     count,
     value: picked,
+    ...(operation ? { operationUrl: operation.operationUrl } : {}),
     ...(help.length > 0 ? { help } : {}),
   };
 }

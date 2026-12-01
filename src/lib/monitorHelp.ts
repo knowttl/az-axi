@@ -42,7 +42,7 @@ export function monitorLeafHelp(path: string): string {
     ...(path === "monitor metrics list" ? ["--all and --max-rows apply to metric definitions only; time-series queries with --metric reject these flags."] : []),
     "--fields selects listed fields and takes precedence over --full; --full expands safe metadata and shows every fetched row. No view returns secrets, keys, webhook secrets or credential fields.",
     FIELDS[path] ?? "",
-    "No native Monitor mutation commands are available; rule, action-group, setting and metric changes stay on generic api writes behind the existing gates. Application Insights data-plane queries stay out.",
+    "No native Monitor mutation commands are available. Use `api` for direct ARM writes to change rules, action groups, settings and metrics. Application Insights data-plane queries stay out.",
     "Globals: --profile, --tenant, --subscription / -s, --management-group, --config, --fields, --full, --limit, --help / -h.",
     `Examples: az-axi ${path}${show ? " --ids <ARM-id> --full" : ""}`,
   ].join("\n");

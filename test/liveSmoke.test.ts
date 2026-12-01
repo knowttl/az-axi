@@ -84,20 +84,25 @@ describe("owner smoke checks, mocked CLI only", () => {
     });
   });
 
-  it.each([
-    { argv: FLAGS, selected: "reader", expected: false },
-    { argv: FLAGS, selected: "writer", expected: true },
-    { argv: [], selected: "reader", expected: true },
-    { argv: [], selected: "writer", expected: false },
-    { argv: [...FLAGS, "--profile", "writer"], selected: "writer", expected: true },
-  ])("checks the dashboard's selected profile: $selected with $argv", ({ argv, selected, expected }) => {
+  it.each(["reader", "writer"])("allows the write smoke with the %s profile", (selected) => {
+    const client = vi.fn((args: string[], env: Record<string, string> = {}) => args.length === 0
+      ? response({ profile: selected })
+      : response({ profiles: [{ name: selected, writes: env.AZ_AXI_READ_ONLY === "1"
+        ? "disabled (AZ_AXI_READ_ONLY)" : selected === "reader" ? "disabled (default)" : "ENABLED for 1 subscription" }] }));
+    const doctorChecks = checksFor(FLAGS, client).filter(([name]: [string]) =>
+      name.startsWith("doctor: write status") || name.startsWith("doctor: AZ_AXI_READ_ONLY"));
+    expect(doctorChecks.map(([, check]) => check())).toEqual([true]);
+    expect(client).toHaveBeenCalledWith(["doctor"], { AZ_AXI_READ_ONLY: "1" });
+  });
+
+  it.each([["reader", true], ["writer", false]] as const)("checks default write status for the %s profile", (selected, expected) => {
     const client = vi.fn((args: string[]) => args.length === 0
       ? response({ profile: selected })
       : response({ profiles: [
         { name: "reader", writes: "disabled (default)" },
         { name: "writer", writes: "ENABLED for 1 subscription" },
       ] }));
-    const check = checksFor(argv, client).find(([name]: [string]) => name.startsWith("doctor: write status"))![1];
+    const check = checksFor([], client).find(([name]: [string]) => name.startsWith("doctor: write status"))![1];
     expect(check()).toBe(expected);
   });
 

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -100,7 +100,11 @@ describe("end to end with a stubbed network", () => {
 
   /** Runs the CLI with `fetch` replaced by a canned response, via a --import preload. */
   function runStubbed(args: string[], status: number, body: unknown, env: Record<string, string> = {}) {
-    const stub = `globalThis.fetch=async()=>new Response(${JSON.stringify(JSON.stringify(body))},{status:${status},headers:{'content-type':'application/json','x-ms-request-id':'req-e2e'}})`;
+    const stub = `import { appendFileSync } from "node:fs";
+      globalThis.fetch=async(url,init)=>{
+        appendFileSync(${JSON.stringify(join(dir, "requests.jsonl"))}, JSON.stringify({method:init.method,url}) + ${JSON.stringify("\n")});
+        return new Response(${JSON.stringify(JSON.stringify(body))},{status:${status},headers:{'content-type':'application/json','x-ms-request-id':'req-e2e'}});
+      }`;
     return spawnSync(process.execPath, [TSX, "src/bin/az-axi.ts", ...args], {
       cwd: ROOT,
       encoding: "utf8",
@@ -202,13 +206,18 @@ describe("end to end with a stubbed network", () => {
     expect(read.stdout).toContain("1 items");
     expect(read.stdout + read.stderr).not.toContain(TOKEN);
 
-    const written = runStubbed(["api", "DELETE", "/x", "--api-version", "1"], 200, { deleted: true });
+    const path = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
+    const written = runStubbed(["api", "DELETE", path, "--api-version", "1"], 200, {});
     expect(written.status, written.stdout).toBe(0);
     expect(written.stdout).toContain("status: 200");
-    expect(written.stdout).toContain("deleted: true");
 
-    const blocked = runStubbed(["api", "DELETE", "/x", "--api-version", "1"], 200, {}, { AZ_AXI_READ_ONLY: "1" });
+    const blocked = runStubbed(["api", "DELETE", path, "--api-version", "1"], 200, {}, { AZ_AXI_READ_ONLY: "1" });
     expect(blocked.status).toBe(2);
     expect(blocked.stdout).toContain("WRITES_DISABLED");
+    const requests = readFileSync(join(dir, "requests.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(requests).toEqual([
+      { method: "GET", url: "https://management.azure.com/subscriptions?api-version=2022-12-01" },
+      { method: "DELETE", url: `https://management.azure.com${path}?api-version=1` },
+    ]);
   }, 30_000);
 });

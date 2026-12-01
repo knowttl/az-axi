@@ -284,7 +284,9 @@ describe("passthrough send path", () => {
 
   it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s on a profile without writes and outside its subscriptions", async (method) => {
     fetchMock.mockImplementation(async () => json({}));
-    await sendPassthroughRequest(profile(), { method, path, apiVersion: "1", body: { tags: {} }, ifMatch: '"seen"' });
+    const other = "00000000-0000-0000-0000-000000000022";
+    const scoped = profile({ subscriptions: [other], writeSubscriptions: [other] });
+    await sendPassthroughRequest(scoped, { method, path, apiVersion: "1", body: { tags: {} }, ifMatch: '"seen"' });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://management.azure.com${path}?api-version=1`);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method, body: '{"tags":{}}', headers: { "If-Match": '"seen"' } });

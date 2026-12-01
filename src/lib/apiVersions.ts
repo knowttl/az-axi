@@ -235,7 +235,6 @@ export const SENTINEL_DATA_CONNECTORS = "2025-09-01";
 
 /**
  * Management locks, list by scope (`GET /{scope}/providers/Microsoft.Authorization/locks`).
- * Used by `lock list`.
  *
  * Value: 2020-05-01. Newer stable: none.
  * Spec: resources/resource-manager/Microsoft.Authorization/locks/stable/2020-05-01/locks.json
@@ -264,9 +263,7 @@ export const MANAGEMENT_LOCKS = "2020-05-01";
  * assignment reference documents the same list operation with the `{ value,
  * nextLink }` shape and the policyDefinitionId/scope/enforcementMode record).
  * Reason: long-standing stable version covering assignments, definitions and
- * initiatives with `{ value: T[] }` plus `nextLink` list responses. No native
- * policy mutation commands are available; generic api writes to assignments
- * are destructive under policy and require the existing destructive confirmation.
+ * initiatives with `{ value: T[] }` plus `nextLink` list responses.
  */
 export const POLICY = "2021-06-01";
 
@@ -303,9 +300,7 @@ export const POLICY_STATES = "2024-10-01";
  * get reference documents the same path, version and DenyAssignment shape
  * with principals, permissions and scope).
  * Reason: newest stable; `DenyAssignments_List` and `DenyAssignments_Get`
- * present with `{ value: T[] }` plus `nextLink` list responses. No native
- * deny-assignment mutation commands are available; generic api writes are
- * destructive under policy and require the existing destructive confirmation.
+ * present with `{ value: T[] }` plus `nextLink` list responses.
  */
 export const DENY_ASSIGNMENTS = "2022-04-01";
 
@@ -328,10 +323,7 @@ export const DENY_ASSIGNMENTS = "2022-04-01";
  * with roleName, type, description, assignableScopes and permissions carrying
  * actions, notActions, dataActions and notDataActions).
  * Reason: newest stable; `RoleDefinitions_List` and `RoleDefinitions_Get`
- * present with `{ value: T[] }` plus `nextLink` list responses. No native
- * role-definition mutation commands are available; generic api writes are
- * destructive under policy (roleDefinitions is protected) and require the
- * existing destructive confirmation.
+ * present with `{ value: T[] }` plus `nextLink` list responses.
  */
 export const ROLE_DEFINITIONS = "2022-04-01";
 
@@ -352,9 +344,7 @@ export const ROLE_DEFINITIONS = "2022-04-01";
  * pricingTier, subPlan, enablementTime, freeTrialRemainingTime, enforce,
  * deprecated, replacedBy, resourcesCoverageStatus and extensions).
  * Reason: newest stable; `Pricings_List` and `Pricings_Get` present with
- * `{ value: T[] }` plus `nextLink` list responses. No native pricing mutation
- * commands are available; plan changes stay on generic api writes behind the
- * existing gates.
+ * `{ value: T[] }` plus `nextLink` list responses.
  */
 export const DEFENDER_PRICINGS = "2024-01-01";
 
@@ -584,9 +574,7 @@ export const NETWORK_DNS = "2018-05-01";
  * list reference documents the same subscription path and the `{ value,
  * nextLink }` collection with scopes, criteria, actions, severity,
  * evaluationFrequency and windowSize).
- * Reason: newest stable. Only list/get operations are constructed; rule
- * create, update, delete and status actions stay on generic api writes
- * behind the existing gates.
+ * Reason: newest stable. Only list/get operations are constructed.
  */
 export const METRIC_ALERTS = "2026-01-01";
 
@@ -630,8 +618,7 @@ export const ACTION_GROUPS = "2023-01-01";
  * list reference documents the same resource-scoped path and the log/metric
  * category plus storage/workspace/event-hub destination shape).
  * Reason: only version for resource-level settings. Responses carry only
- * routing configuration (no keys or secrets); create, update and delete
- * stay on generic api writes behind the existing gates.
+ * routing configuration (no keys or secrets).
  */
 export const DIAGNOSTIC_SETTINGS = "2021-05-01-preview";
 

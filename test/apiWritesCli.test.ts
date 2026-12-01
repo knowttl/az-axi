@@ -17,7 +17,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-api-write-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token" }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
+    reader: { auth: "token", subscriptions: [SUB] }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));

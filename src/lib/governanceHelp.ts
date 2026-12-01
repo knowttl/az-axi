@@ -22,9 +22,9 @@ const DETAIL: Record<string, string> = {
   "policy set-definition show": "Show returns the display name, description, type, category and every member definition reference.",
   "policy state list": "Rows default to resource, assignment, compliance, definition and evaluation time, newest first, with byCompliance counts over every fetched state. The query is a reviewed bodyless read POST; scan triggers, summaries and remediations stay out of scope.",
   "lock list": "Rows default to name, level (CanNotDelete or ReadOnly) and scope, with byLevel counts. Lists include resource-level locks returned by the selected scope; resource-level show needs --ids.",
-  "lock show": "Show returns the level, scope, notes and owner application IDs. No native lock mutation commands are available; generic api writes are destructive under policy and require the existing destructive confirmation.",
+  "lock show": "Show returns the level, scope, notes and owner application IDs. No native lock mutation commands are available. Use `api` for direct ARM writes.",
   "deny-assignment list": "Rows default to name, scope, actions (denied control-plane actions) and dataActions (denied data-plane actions), with byScopeKind counts. Lists include resource-level denies returned by the selected scope; resource-level show needs --ids.",
-  "deny-assignment show": "Show returns the scope, description, actions and dataActions with separate notActions and notDataActions exceptions, principals, excluded principals, and whether the deny skips child scopes or is system-protected. No native deny-assignment mutation commands are available; generic api writes are destructive under policy and require the existing destructive confirmation.",
+  "deny-assignment show": "Show returns the scope, description, actions and dataActions with separate notActions and notDataActions exceptions, principals, excluded principals, and whether the deny skips child scopes or is system-protected. No native deny-assignment mutation commands are available. Use `api` for direct ARM writes.",
 }
 
 const FIELDS: Record<string, string> = {
@@ -53,7 +53,7 @@ export function governanceLeafHelp(path: string): string {
     DETAIL[path] ?? "",
     "--fields selects listed fields and takes precedence over --full; --full expands safe metadata and shows every fetched row. No view returns secrets, keys or credential fields.",
     FIELDS[path] ?? "",
-    "No native policy-assignment, lock or deny-assignment mutation commands are available; generic api writes to these types are destructive under policy and require the existing destructive confirmation. Policy scans, summaries, exemptions and remediations stay out of scope.",
+    "No native policy-assignment, lock or deny-assignment mutation commands are available. Use `api` for direct ARM writes. Policy scans, summaries, exemptions and remediations stay out of scope.",
     "Globals: --profile, --tenant, --subscription / -s, --management-group, --config, --fields, --full, --limit, --help / -h.",
     `Examples: az-axi ${path}${show ? " --ids <ARM-id> --full" : ""}`,
   ].join("\n");

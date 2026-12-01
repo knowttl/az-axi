@@ -6,13 +6,37 @@ import { readFileSync } from "node:fs";
 const invocation = /(?:^|[\s/=$;|&()<>])az-axi(?:\.(?:[cm]?[jt]s|cmd|exe))?(?:@[^\s;|&()<>]+)?(?=$|[\s;|&()<>])/;
 const execute = /(?:^|[\s;|&()<>])--execute(?=$|[=\s;|&()<>])/;
 const writeMethod = /^(?:post|put|patch|delete)$/i;
-const requestPath = /^(?:\/|https?:)/i;
+const readMethod = /^(?:get|head)$/i;
+const apiValueFlag = /^(?:--(?:body-file|body|query|api-version|resource|if-match|profile|tenant|subscription|management-group|config|fields|limit)|-s)$/;
+const apiBooleanFlag = /^(?:--(?:raw|all|help|full)|-h)$/;
 
-function apiWrite(tokens) {
-  const api = tokens.findIndex((token, i) => token === "api" && tokens.slice(0, i).some((t) => invocation.test(t)));
-  if (api < 0) return false;
-  const path = tokens.findIndex((token, i) => i > api && requestPath.test(token));
-  return tokens.slice(0, path < 0 ? tokens.length : path).some((token) => writeMethod.test(token));
+function apiWrite(tokens, ambiguous = false) {
+  let sawInvocation = false;
+  for (let i = 0; i < tokens.length; i++) {
+    if (invocation.test(tokens[i])) sawInvocation = true;
+    if (!sawInvocation || tokens[i] !== "api") continue;
+    let j = i + 1;
+    for (; j < tokens.length; j++) {
+      const token = tokens[j];
+      if (token === "--") {
+        j++;
+        break;
+      }
+      if (apiValueFlag.test(token) || /^(?:\d*|&)[<>]+$/.test(token) ||
+          (apiBooleanFlag.test(token) && /^(?:true|false)$/.test(tokens[j + 1]))) {
+        j++;
+      } else if (!token.startsWith("-") && !/^(?:\d*|&)[<>]/.test(token)) {
+        break;
+      }
+    }
+    const method = tokens[j];
+    if (writeMethod.test(method)) return true;
+    if (!ambiguous || readMethod.test(method)) continue;
+    if (tokens.slice(j + 1).some((token) => writeMethod.test(token))) return true;
+    if ((method === undefined || method.startsWith("$")) &&
+        tokens.slice(0, i).some((token) => writeMethod.test(token.split("=").at(-1)))) return true;
+  }
+  return false;
 }
 
 function needsApproval(command) {
@@ -60,11 +84,13 @@ function needsApproval(command) {
       command.replace(/\\\n/g, "").replace(/\$(["'])/g, "$1").replace(/["'`\\]/g, ""),
     ];
     return texts.some((text) => invocation.test(text)) &&
-      texts.some((text) => text.includes("--execute") || apiWrite(text.split(/[\s;|&()<>=`"'$\\{}[\]]+/)));
+      (groups.some((words) => apiWrite(words)) ||
+       texts.some((text) => text.includes("--execute") || apiWrite(text.split(/[\s;|&()<>`"'\\{}[\]]+/).filter(Boolean), true)));
   }
   return groups.some((words) => {
     const text = words.join(" ").replace(/["'\\]/g, "");
-    return invocation.test(text) && (execute.test(text) || apiWrite(words.flatMap((word) => word.split(/\s+/))));
+    return invocation.test(text) && (execute.test(text) || apiWrite(words) ||
+      words.some((word) => /\s/.test(word) && apiWrite(word.split(/\s+/))));
   });
 }
 

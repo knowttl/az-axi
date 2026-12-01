@@ -62,11 +62,6 @@ async function getCurrent(request: DryRunRequest): Promise<Probed> {
   return { current: response.body, etag: response.headers["etag"] ?? bodyEtag };
 }
 
-/**
- * Dry run for a dedicated write command (PLAN.md Section 6.13.3). Sends only
- * current-state reads and never the write itself. Callers supply their own
- * execute command hint.
- */
 export async function dryRun(request: DryRunRequest): Promise<Record<string, unknown>> {
   const bare = barePath(request.path);
   const subscription = subscriptionOfPath(request.path) ?? "";
