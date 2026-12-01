@@ -13,9 +13,8 @@ This project does not promise fixes for older versions or a response deadline.
 ## Security boundaries and testing
 
 az-axi's named commands are read-only by default and support explicitly gated writes.
-The raw `api` passthrough sends ARM writes directly and blocks them when `AZ_AXI_READ_ONLY` is `1` or `true`.
-The passthrough also refuses recognized credential-returning actions and writes to Graph or Log Analytics.
-See the reference for [write safeguards](docs/safety.md#writes), [authentication](docs/configuration.md#authentication) and [metadata security boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
+The raw `api` passthrough sends ARM writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+See the reference for [named-write safeguards](docs/safety.md#writes), [authentication](docs/configuration.md#authentication) and [metadata security boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
 Redaction recognizes defined secret patterns; it is not a guarantee that arbitrary output is safe to share.
 Inspect and sanitize diagnostics before disclosure.
 

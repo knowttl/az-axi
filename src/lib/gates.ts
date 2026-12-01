@@ -68,8 +68,8 @@ export function assertNotReadOnlyForced(method: string): void {
 }
 
 /**
- * The only place write decisions are made (PLAN.md Section 6.13.2), applied to
- * `write` and `destructive` requests in order, stopping at the first failure:
+ * Applies named-command gates to `write` and `destructive` requests in order,
+ * stopping at the first failure:
  * READ_ONLY env, profile allowWrites, subscription scope, then (when the caller
  * passes `execute`) the destructive confirm and the execute step. Without
  * `execute` the caller runs the dry run (Section 6.13.3). Returns true only

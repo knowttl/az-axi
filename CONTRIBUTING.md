@@ -81,8 +81,10 @@ Record the CLI commit, Node and tokenizer versions, capture date, and skipped or
 Only the owner runs [scripts/live-smoke.ts](scripts/live-smoke.ts) against explicitly selected sandbox resources.
 Ordinary local validation uses synthetic Azure responses, including tests of the smoke-check logic, without Azure service calls.
 Live reads use the owner's existing Azure sign-in or token profile.
-Writes additionally require `--writes --subscription <id> --resource-group <name>`; they use the `api` passthrough, which needs no profile write gates.
-Write checks modify sandbox tags and leave the test tag in place.
+The default DELETE check sets `AZ_AXI_READ_ONLY=1` and expects a refusal.
+Live write checks require `--writes --subscription <id> --resource-group <name>` and use the [REST passthrough](docs/safety.md#rest-passthrough-writes).
+They verify read-only refusal, change and read back sandbox tags, and check stale `If-Match` when the response body has an ETag.
+The test tag stays in place on the resource group.
 The optional deletion check requires `--delete-storage-account <pre-created-throwaway-name>` and destroys that account.
 The smoke script writes a summary to the OS temporary directory without response bodies.
 Review [SECURITY.md](SECURITY.md) before sharing diagnostics.

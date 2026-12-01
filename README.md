@@ -87,13 +87,9 @@ The [command guide and generated exact leaf table](docs/commands.md#exact-comman
 ## Safety
 
 Named commands read Azure by default; `config init` and `setup hooks` only write local settings.
-Every named write command requires a human-edited profile with `allowWrites: true` and a nonempty `subscriptions` allowlist; read-scope flags cannot widen it.
-Permitted named writes preview unless `--execute` is supplied; destructive execution also requires an exact `--confirm <resource-name>` match.
-The raw `api` passthrough sends ARM writes (POST, PUT, PATCH, DELETE) as freely as reads: no profile opt-in, preview, `--confirm` or write log.
-`AZ_AXI_READ_ONLY=1` refuses every write, including `api` writes and named previews; when it is unset, `0` or `false`, writes are not forced off.
-`api` still refuses credential-returning actions and writes to Graph or Log Analytics.
+The raw `api` passthrough sends ARM writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
 Review previews and use the [least-privilege permissions](docs/safety.md#permissions) appropriate to each service.
-See the [complete write matrix, verification limits and local audit log](docs/safety.md#writes).
+See the [named-write gates, command matrix, verification limits and audit log](docs/safety.md#writes).
 The [Claude Bash guard](docs/safety.md#agent-approval-hook) asks for approval of recognized `--execute` commands and `api` write methods in interactive sessions with permission prompts enabled.
 Credentials come from existing Azure CLI sign-in or private SecretRefs; az-axi does not persist acquired bearer tokens.
 Recognized secrets are redacted, but arbitrary provider text may contain sensitive data; inspect output before sharing it.
@@ -118,7 +114,7 @@ Select profiles with `--profile` or `AZ_AXI_PROFILE`; see [precedence, SecretRef
 | `AZ_AXI_TENANT`, `AZ_AXI_SUBSCRIPTION` | Deprecated tenant/subscription aliases | Unset |
 | `AZ_AXI_ARM_TOKEN`, `AZ_AXI_LOGS_TOKEN`, `AZ_AXI_GRAPH_TOKEN` | ARM, Log Analytics and Graph token SecretRefs | Unset |
 | `AZ_AXI_STORAGE_TOKEN`, `AZ_AXI_VAULT_TOKEN`, `AZ_AXI_REGISTRY_TOKEN` | Native data-plane token SecretRefs | Unset |
-| `AZ_AXI_READ_ONLY` | Refuse every write, including `api` writes (`1` or `true`) | Off |
+| `AZ_AXI_READ_ONLY` | [Force read-only mode](docs/configuration.md#environment-variables), including for `api` | Off |
 | `AZ_AXI_WRITE_LOG` | Override the named-write journal path | Platform state directory + `writes.log` |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix config/state roots | `~/.config`, `~/.local/state` |
 | `APPDATA`, `LOCALAPPDATA` | Windows config/state roots | `~/AppData/Roaming`, `~/AppData/Local` |

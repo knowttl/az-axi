@@ -25,7 +25,7 @@ az-axi auth status
 az-axi config path
 ```
 
-Example configuration, with writes disabled:
+Example configuration with named writes disabled:
 
 ```json
 {
