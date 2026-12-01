@@ -1,55 +1,32 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../src/lib/stdin.js", () => ({ readStdinIfPiped: vi.fn().mockResolvedValue(undefined) }));
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { run } from "../src/commands/api.js";
-import { clearCredentialCache } from "../src/lib/auth.js";
-import type { ResolvedProfile } from "../src/lib/config.js";
-import { appendWriteLog } from "../src/lib/writeLog.js";
-
-vi.mock("../src/lib/writeLog.js", () => ({ appendWriteLog: vi.fn() }));
-vi.mock("../src/lib/context.js", () => ({ profileFromArgs: () => profile }));
+import { json, useOfflineHttp } from "./offlineHttp.js";
 
 const SUB = "00000000-0000-0000-0000-000000000021";
 const TARGET = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
 const OPERATION = `https://management.azure.com/subscriptions/${SUB}/operations/op1?api-version=1`;
-const profile: ResolvedProfile = { name: "reader", source: "implicit", auth: "token", writeSubscriptions: [] };
-const fetchMock = vi.fn();
-const log = vi.mocked(appendWriteLog);
-
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
-
-function sent(): Array<{ method: string; url: string; body?: unknown; ifMatch?: string }> {
-  return (fetchMock.mock.calls as Array<[string, { method: string; body?: string; headers: Record<string, string> }]>)
-    .map(([url, init]) => ({ method: init.method, url,
-      ...(init.body === undefined ? {} : { body: JSON.parse(init.body) }),
-      ...(init.headers["If-Match"] === undefined ? {} : { ifMatch: init.headers["If-Match"] }) }));
-}
+const http = useOfflineHttp();
+const { fetchMock, requests } = http;
 
 beforeEach(() => {
-  vi.stubEnv("AZ_AXI_ARM_TOKEN", "api-write-test-token");
-  vi.stubEnv("AZ_AXI_READ_ONLY", undefined);
-  clearCredentialCache();
-  fetchMock.mockReset().mockImplementation(async () => json({}));
-  vi.stubGlobal("fetch", fetchMock);
-  log.mockReset();
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+  writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, profiles: { reader: { auth: "token" } } }), { mode: 0o600 });
+  vi.stubEnv("AZ_AXI_PROFILE", "reader");
+  fetchMock.mockImplementation(() => Promise.resolve(json()));
 });
 
 describe("api passthrough writes", () => {
   it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s with its path and body in one request and no audit entry", async (method) => {
     const body = { tags: { env: "prod" } };
     expect(await run([method, TARGET, "--api-version", "1", "--body", JSON.stringify(body)])).toEqual({ status: 200 });
-    expect(sent()).toEqual([{ method, url: `https://management.azure.com${TARGET}?api-version=1`, body }]);
-    expect(log).not.toHaveBeenCalled();
+    expect(requests()).toEqual([{ method, url: `https://management.azure.com${TARGET}?api-version=1`, body }]);
+    expect(existsSync(http.journalPath)).toBe(false);
   });
 
   it("forwards --if-match on a write", async () => {
     await run(["PATCH", TARGET, "--api-version", "1", "--body", "{}", "--if-match", '"reviewed"']);
-    expect(sent()).toEqual([{ method: "PATCH", url: `https://management.azure.com${TARGET}?api-version=1`, body: {}, ifMatch: '"reviewed"' }]);
+    expect(requests()).toEqual([{ method: "PATCH", url: `https://management.azure.com${TARGET}?api-version=1`, body: {}, ifMatch: '"reviewed"' }]);
   });
 
   it.each([
@@ -61,7 +38,7 @@ describe("api passthrough writes", () => {
     const method = resource.endsWith("locks") ? "DELETE" : "POST";
     const path = `${TARGET}/providers/${resource}/${action}`;
     await run([method, path, "--api-version", "1"]);
-    expect(sent()).toEqual([{ method, url: `https://management.azure.com${path}?api-version=1` }]);
+    expect(requests()).toEqual([{ method, url: `https://management.azure.com${path}?api-version=1` }]);
   });
 
   it.each([201, 202])("returns the operation URL of an accepted %s write without polling", async (status) => {
@@ -78,7 +55,7 @@ describe("api passthrough writes", () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
     await run(["GET", TARGET, "--api-version", "1"]);
-    expect(sent()).toEqual([{ method: "GET", url: `https://management.azure.com${TARGET}?api-version=1` }]);
+    expect(requests()).toEqual([{ method: "GET", url: `https://management.azure.com${TARGET}?api-version=1` }]);
   });
 
   it.each(["0", "false"])("sends writes when AZ_AXI_READ_ONLY=%s", async (value) => {
