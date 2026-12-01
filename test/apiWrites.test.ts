@@ -2,11 +2,14 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { run } from "../src/commands/api.js";
+import { deploymentOperationUrl, deploymentBody, deploymentRecord, fluxTracking, TRACKING_VERSION } from "./fixtures/armTracking.js";
 import { json, useOfflineHttp } from "./offlineHttp.js";
 
 const SUB = "00000000-0000-0000-0000-000000000021";
 const TARGET = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
-const OPERATION = `https://management.azure.com/subscriptions/${SUB}/operations/op1?api-version=1`;
+const DEPLOYMENT = `/subscriptions/${SUB}/providers/Microsoft.Resources/deployments/dep1`;
+const OPERATION = deploymentOperationUrl(DEPLOYMENT);
+const FLUX = fluxTracking(TARGET);
 const http = useOfflineHttp();
 const { fetchMock, requests } = http;
 
@@ -49,58 +52,70 @@ describe("api passthrough writes", () => {
     expect(requests()).toEqual([{ method, url: `https://management.azure.com${path}?api-version=1` }]);
   });
 
-  it.each([201, 202])("returns the operation URL of an accepted %s write without polling", async (status) => {
-    fetchMock.mockImplementation(async () => json({}, status, { "azure-asyncoperation": OPERATION }));
-    const result = await run(["PUT", TARGET, "--api-version", "1", "--body", "{}"]);
-    expect(result).toMatchObject({ status, operationUrl: OPERATION, help: [expect.stringContaining("az-axi op status")] });
-    expect(fetchMock).toHaveBeenCalledOnce();
+  it.each([
+    { location: OPERATION },
+    { location: OPERATION, "azure-asyncoperation": "http://management.azure.com/operations/other" },
+  ])("keeps a deployment's HTTP 201 and Location in raw output with headers %j", async (headers) => {
+    const body = deploymentRecord(DEPLOYMENT);
+    fetchMock.mockResolvedValueOnce(json(body, 201, headers));
+    const result = await run(["PUT", DEPLOYMENT, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(deploymentBody), "--raw"]);
+    expect(result).toMatchObject({ status: 201, operationUrl: OPERATION, body: JSON.stringify(body),
+      help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
+    expect(requests()).toEqual([{
+      method: "PUT", url: `https://management.azure.com${DEPLOYMENT}?api-version=${TRACKING_VERSION}`, body: deploymentBody,
+    }]);
   });
 
   it.each([
-    { status: 201, body: { status: "Running" }, flags: [], headers: {
-      "azure-asyncoperation": OPERATION, location: "/operations/other?api-version=1",
-      "operation-location": "/operations/alternate?api-version=1",
-    } },
-    { status: 202, body: { status: "Running" }, flags: ["--raw"], headers: {
-      "azure-asyncoperation": "http://management.azure.com/operations/other?api-version=1",
-      location: OPERATION, "operation-location": "/operations/other?api-version=1",
-    } },
-    { status: 202, body: { value: [{ name: "row" }], nextLink: OPERATION }, flags: ["--all"], headers: {
-      "azure-asyncoperation": "https://example.com/operations/other?api-version=1",
-      location: "/operations/other", "operation-location": `/subscriptions/${SUB}/operations/op1?api-version=1`,
-    } },
-  ])("preserves HTTP $status and selects the first usable tracking URL with flags $flags", async ({ status, body, flags, headers }) => {
-    fetchMock.mockResolvedValueOnce(json(body, status, headers));
-    const result = await run(["PUT", TARGET, "--api-version", "1", ...flags]);
-    expect(result).toMatchObject({ status, operationUrl: OPERATION, help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
-    if (flags.includes("--raw")) expect(result.body).toBe(JSON.stringify(body));
-    if ("value" in body) expect(result.value).toEqual(body.value);
-    expect(requests()).toEqual([{ method: "PUT", url: `https://management.azure.com${TARGET}?api-version=1` }]);
+    { "azure-asyncoperation": FLUX.operationUrl, location: OPERATION, "operation-location": FLUX.operationPath },
+    { "azure-asyncoperation": FLUX.operationUrl.replace("https:", "http:"), location: "https://example.com/operation",
+      "operation-location": `${FLUX.operationPath}?api-version=${TRACKING_VERSION}` },
+  ])("selects the first usable tracking URL from a Flux 202 with headers %j", async (headers) => {
+    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, headers));
+    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
+    expect(result).toMatchObject({ status: 202, id: FLUX.path, operationUrl: FLUX.operationUrl,
+      help: [expect.stringContaining(`az-axi op status '${FLUX.operationUrl}'`)] });
+    expect(requests()).toEqual([{
+      method: "PATCH", url: `https://management.azure.com${FLUX.path}?api-version=${TRACKING_VERSION}`, body: FLUX.body,
+    }]);
+  });
+
+  it("keeps tracking and skips paging for a synthetic list-shaped accepted response", async () => {
+    const value = [{ name: "row" }];
+    fetchMock.mockResolvedValueOnce(json({ value, nextLink: OPERATION }, 202, { location: OPERATION }));
+    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body), "--all"]);
+    expect(result).toMatchObject({ status: 202, operationUrl: OPERATION, value,
+      help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it.each([
     "http://management.azure.com/operations/op1?api-version=1", "https://[malformed",
     "https://example.com/operations/op1?api-version=1", "https://management.azure.com/operations/op1",
   ])("omits tracking for an unusable URL %s", async (url) => {
-    fetchMock.mockResolvedValueOnce(json({ status: "Running" }, 202, {
-      "azure-asyncoperation": url, "operation-location": "/operations/op1",
+    fetchMock.mockResolvedValueOnce(json(FLUX.record, 202, {
+      "azure-asyncoperation": url, "operation-location": FLUX.operationPath,
     }));
-    const result = await run(["PATCH", TARGET, "--api-version", "1"]);
-    expect(result).toEqual({ status: 202 });
+    const result = await run(["PATCH", FLUX.path, "--api-version", TRACKING_VERSION, "--body", JSON.stringify(FLUX.body)]);
+    expect(result).toMatchObject({ status: 202, id: FLUX.path });
+    expect(result).not.toHaveProperty("operationUrl");
+    expect(result).not.toHaveProperty("help");
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("returns the HTTP status for a synchronous 201 without a tracking URL", async () => {
-    fetchMock.mockResolvedValueOnce(json({ name: "rg-demo", status: "Created" }, 201));
-    expect(await run(["PUT", TARGET, "--api-version", "1"])).toEqual({ status: 201, name: "rg-demo" });
+    fetchMock.mockResolvedValueOnce(json({ id: TARGET, name: "rg-demo", location: "eastus", properties: { provisioningState: "Succeeded" } }, 201));
+    const result = await run(["PUT", TARGET, "--api-version", "2021-04-01", "--body", '{"location":"eastus"}']);
+    expect(result).toMatchObject({ status: 201, name: "rg-demo" });
+    expect(result).not.toHaveProperty("operationUrl");
   });
 
   it.each([{ flags: [] }, { flags: ["--raw"] }])("omits write metadata from a read-only what-if query with $flags", async ({ flags }) => {
     const path = `${TARGET}/providers/Microsoft.Resources/deployments/demo/whatIf`;
     vi.stubEnv("AZ_AXI_READ_ONLY", "1");
-    fetchMock.mockResolvedValueOnce(json({}, 202, { location: OPERATION }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 202, headers: { location: OPERATION } }));
     const result = await run(["POST", path, "--api-version", "1", "--if-match", '"old"', ...flags]);
-    expect(result).toEqual(flags.length ? { status: 202, body: "{}" } : { status: 202 });
+    expect(result).toEqual({ status: 202, body: flags.length ? "" : undefined });
     expect(requests()).toEqual([{ method: "POST", url: `https://management.azure.com${path}?api-version=1` }]);
   });
 

@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decode } from "@toon-format/toon";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deploymentBody, deploymentRecord, TRACKING_VERSION } from "./fixtures/armTracking.js";
 
 const SUB = "00000000-0000-0000-0000-000000000021";
 const SUB_PATH = `/subscriptions/${SUB}`;
-const OPERATION_URL = `https://management.azure.com${SUB_PATH}/operations/op1?api-version=1&label=a'b`;
-const RESULT = { status: "Succeeded", properties: { changes: [{ changeType: "Create" }] } };
+const OPERATION_URL = `https://management.azure.com${SUB_PATH}/operations/op1?api-version=${TRACKING_VERSION}&label=a'b`;
+const RESULT = { status: "Succeeded" };
 let dir: string;
 
 beforeEach(() => {
@@ -22,8 +23,11 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function cli(args: string[], shell = false, readOnly = false) {
   const stub = `let calls=0; globalThis.fetch=async(url,init)=>{
     if(++calls!==1) throw new Error('Unexpected polling');
-    if(init.method==='PUT' && new URL(url).pathname.endsWith('/deployments/dep1') && init.body==='{"properties":{"template":{}}}')
-      return new Response('',{status:202,headers:{location:${JSON.stringify(OPERATION_URL)}}});
+    if(init.method==='PUT' && new URL(url).pathname.endsWith('/deployments/dep1')) {
+      const record=${JSON.stringify(deploymentRecord(""))};
+      record.id=new URL(url).pathname;
+      return new Response(JSON.stringify(record),{status:201,headers:{location:${JSON.stringify(OPERATION_URL)}}});
+    }
     if(url!==${JSON.stringify(new URL(OPERATION_URL).toString())} || init.method!=='GET' || init.body!==undefined)
       throw new Error('Unexpected operation request');
     return new Response(${JSON.stringify(JSON.stringify(RESULT))},{status:200});
@@ -45,10 +49,17 @@ function cli(args: string[], shell = false, readOnly = false) {
 
 describe("pending operation status", () => {
   it.each([SUB_PATH, `${SUB_PATH}/resourceGroups/rg-demo`])("copies the accepted api write status command under %s", (scope) => {
-    const accepted = cli(["api", "PUT", `${scope}/providers/Microsoft.Resources/deployments/dep1`, "--api-version", "1", "--profile", "writer", "--body", '{"properties":{"template":{}}}']);
+    const path = `${scope}/providers/Microsoft.Resources/deployments/dep1`;
+    const body = scope === SUB_PATH ? deploymentBody : {
+      properties: { ...deploymentBody.properties, template: {
+        ...deploymentBody.properties.template,
+        $schema: "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+      } },
+    };
+    const accepted = cli(["api", "PUT", path, "--api-version", TRACKING_VERSION, "--profile", "writer", "--body", JSON.stringify(body)]);
     expect(accepted.status, accepted.stdout).toBe(0);
     const output = decode(accepted.stdout) as { status: number; operationUrl: string; help: string[] };
-    expect(output.status).toBe(202);
+    expect(output).toMatchObject({ status: 201, id: path, name: "dep1" });
     expect(output.operationUrl).toBe(OPERATION_URL);
     expect(output.help).toHaveLength(1);
     const command = output.help[0]!.slice(1, -1);

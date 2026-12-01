@@ -5,12 +5,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { decode } from "@toon-format/toon";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deploymentOperationUrl, deploymentBody, fluxTracking, TRACKING_VERSION } from "./fixtures/armTracking.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUB = "00000000-0000-0000-0000-000000000021";
 const TARGET = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
 const OTHER_TARGET = "/subscriptions/00000000-0000-0000-0000-000000000022/resourceGroups/rg-other";
-const OPERATION_URL = "https://management.azure.com/operations/test?api-version=1";
+const DEPLOYMENT = `/subscriptions/${SUB}/providers/Microsoft.Resources/deployments/dep1`;
+const DEPLOYMENT_OPERATION_URL = deploymentOperationUrl(DEPLOYMENT);
+const FLUX = fluxTracking(TARGET);
 const BODY = { tags: { env: "prod" } };
 let dir: string;
 
@@ -78,15 +81,17 @@ describe("built api passthrough writes, offline only", () => {
     expect(requests()).toEqual([{ ...sent("PATCH"), ifMatch: '"reviewed"' }]);
   });
 
-  it.each(["async", "location"])("returns the operation URL from an accepted %s write without polling", (scenario) => {
-    const result = api("PUT", TARGET, [], { scenario });
+  it.each([
+    { scenario: "deployment-created", status: 201, method: "PUT", path: DEPLOYMENT, body: deploymentBody, operationUrl: DEPLOYMENT_OPERATION_URL },
+    { scenario: "flux-accepted", status: 202, method: "PATCH", ...FLUX },
+  ])("returns the operation URL from HTTP $status without polling", ({ scenario, status, method, path, body, operationUrl }) => {
+    const result = run(["api", method, path, "--api-version", TRACKING_VERSION, "--profile", "reader", "--body", JSON.stringify(body)], { scenario });
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    const output = decode(result.stdout) as { status: number; operationUrl: string; help: string[] };
-    expect(output.status).toBe(202);
-    expect(output.operationUrl).toBe(OPERATION_URL);
-    expect(output.help).toHaveLength(1);
-    expect(output.help[0]).toMatch(new RegExp(`^\`az-axi op status '${OPERATION_URL.replace(/[.?]/g, "\\$&")}' .*--profile reader\`$`));
-    expect(requests()).toEqual([sent("PUT")]);
+    const output = decode(result.stdout) as { help: string[] };
+    expect(output).toMatchObject({ status, id: path, operationUrl });
+    expect(output.help).toEqual([expect.stringContaining(`az-axi op status '${operationUrl}'`)]);
+    expect(output.help[0]).toContain("--profile reader");
+    expect(requests()).toEqual([{ method, url: `https://management.azure.com${path}?api-version=${TRACKING_VERSION}`, body }]);
   });
 
   it("reports an interrupted write as an unknown outcome without retrying it", () => {
