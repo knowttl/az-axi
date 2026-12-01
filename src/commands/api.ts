@@ -3,7 +3,7 @@ import { AxiError } from "axi-sdk-js";
 import { assertKnownFlags, flagBool, flagList, flagNumber, flagString, flagText, parseArgs } from "../lib/args.js";
 import { buildUrl, sendPassthroughRequest, type ApiResponse } from "../lib/client.js";
 import { profileFromArgs } from "../lib/context.js";
-import { assertOperationUrl, operationUrls, opStatusCommand } from "../lib/lro.js";
+import { assertOperationUrl, LRO_HOST, operationUrls, opStatusCommand } from "../lib/lro.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 import { readStdinIfPiped } from "../lib/stdin.js";
 import { countLine, pickFields, truncate } from "../lib/format.js";
@@ -64,15 +64,18 @@ function truncateDeep(value: unknown, full: boolean): unknown {
 
 function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfile) {
   const urls = operationUrls(response);
-  const candidate = urls.asyncOperationUrl ?? urls.locationUrl;
-  if (!candidate) return undefined;
-  try {
-    buildUrl({ path: assertOperationUrl(candidate) });
-  } catch (error) {
-    if (error instanceof AxiError && error.code === "VALIDATION_ERROR") return undefined;
-    throw error;
+  for (const candidate of [urls.asyncOperationUrl, urls.locationUrl, response.headers["operation-location"]]) {
+    if (!candidate) continue;
+    const operationUrl = URL.canParse(candidate) ? candidate : URL.parse(candidate, `https://${LRO_HOST}`)?.href;
+    if (!operationUrl) continue;
+    try {
+      buildUrl({ path: assertOperationUrl(operationUrl) });
+      return { operationUrl, help: [`\`${opStatusCommand(operationUrl, profile)}\``] };
+    } catch (error) {
+      if (!(error instanceof AxiError && error.code === "VALIDATION_ERROR")) throw error;
+    }
   }
-  return { operationUrl: candidate, help: [`\`${opStatusCommand(candidate, profile)}\``] };
+  return undefined;
 }
 
 export async function run(argv: string[]): Promise<Record<string, unknown>> {

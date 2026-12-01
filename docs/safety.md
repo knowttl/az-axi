@@ -151,12 +151,16 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 `api` sends ARM POST, PUT, PATCH and DELETE requests as freely as reads, in one request with the given method, path and body.
 There is no profile opt-in, subscription allowlist, preview, `--execute`, `--confirm`, current-state read, no-op check or write log entry.
 `--if-match <etag>` sends an `If-Match` header for APIs supporting conditional writes.
-HTTP 201/202 responses with an operation URL return `operationUrl` and an `op status` command; the operation is not polled.
+For a classified write with HTTP status 201 or 202, `api` returns `operationUrl` and an `op status` command if a response header yields a URL that passes `op status` validation.
+The command uses the first valid URL from `Azure-AsyncOperation`, `Location` or `Operation-Location`, resolving relative URLs against `https://management.azure.com`.
+Run `op status` separately to check progress.
 An interrupted write reports `UNKNOWN_OUTCOME` and is never retried.
 
 Only these refusals remain on the passthrough, all before authentication:
 
-1. `AZ_AXI_READ_ONLY=1` or `true` refuses every write method with `WRITES_DISABLED`; unset, `0` or `false` leaves writes open.
+1. `AZ_AXI_READ_ONLY=1` or `true` refuses classified writes with `WRITES_DISABLED`.
+   Recognized read-only POST queries remain available.
+   With the override unset or set to `0` or `false`, classified ARM writes can proceed.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
 3. Writes to `--resource graph` or `--resource logs` are refused with `READ_ONLY`.
 4. Tokens are only sent to the resource's own HTTPS host.

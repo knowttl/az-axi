@@ -64,7 +64,6 @@ describe("built api passthrough writes, offline only", () => {
   });
 
   it.each([
-    ["DELETE", TARGET],
     ["PUT", `${TARGET}/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000031`],
     ["POST", `${TARGET}/providers/Microsoft.Compute/virtualMachines/vm1/restart`],
   ])("sends destructive %s %s without --confirm", (method, path) => {

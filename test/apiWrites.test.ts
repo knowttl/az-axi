@@ -57,24 +57,33 @@ describe("api passthrough writes", () => {
   });
 
   it.each([
-    { status: 201, body: { status: "Running" }, header: "azure-asyncoperation", flags: [] },
-    { status: 202, body: { status: "Running" }, header: "location", flags: ["--raw"] },
-    { status: 202, body: { value: [{ name: "row" }], nextLink: OPERATION }, header: "location", flags: ["--all"] },
-  ])("preserves HTTP $status and valid tracking with flags $flags", async ({ status, body, header, flags }) => {
-    fetchMock.mockResolvedValueOnce(json(body, status, { [header]: OPERATION }));
+    { status: 201, body: { status: "Running" }, flags: [], headers: {
+      "azure-asyncoperation": OPERATION, location: "/operations/other?api-version=1",
+      "operation-location": "/operations/alternate?api-version=1",
+    } },
+    { status: 202, body: { status: "Running" }, flags: ["--raw"], headers: {
+      "azure-asyncoperation": "http://management.azure.com/operations/other?api-version=1",
+      location: OPERATION, "operation-location": "/operations/other?api-version=1",
+    } },
+    { status: 202, body: { value: [{ name: "row" }], nextLink: OPERATION }, flags: ["--all"], headers: {
+      "azure-asyncoperation": "https://example.com/operations/other?api-version=1",
+      location: "/operations/other", "operation-location": `/subscriptions/${SUB}/operations/op1?api-version=1`,
+    } },
+  ])("preserves HTTP $status and selects the first usable tracking URL with flags $flags", async ({ status, body, flags, headers }) => {
+    fetchMock.mockResolvedValueOnce(json(body, status, headers));
     const result = await run(["PUT", TARGET, "--api-version", "1", ...flags]);
-    expect(result).toMatchObject({ status, operationUrl: OPERATION, help: [expect.stringContaining("az-axi op status")] });
+    expect(result).toMatchObject({ status, operationUrl: OPERATION, help: [expect.stringContaining(`az-axi op status '${OPERATION}'`)] });
     if (flags.includes("--raw")) expect(result.body).toBe(JSON.stringify(body));
     if ("value" in body) expect(result.value).toEqual(body.value);
     expect(requests()).toEqual([{ method: "PUT", url: `https://management.azure.com${TARGET}?api-version=1` }]);
   });
 
   it.each([
-    "http://management.azure.com/operations/op1?api-version=1", "/operations/op1?api-version=1",
+    "http://management.azure.com/operations/op1?api-version=1", "https://[malformed",
     "https://example.com/operations/op1?api-version=1", "https://management.azure.com/operations/op1",
   ])("omits tracking for an unusable URL %s", async (url) => {
     fetchMock.mockResolvedValueOnce(json({ status: "Running" }, 202, {
-      "azure-asyncoperation": url, "operation-location": OPERATION,
+      "azure-asyncoperation": url, "operation-location": "/operations/op1",
     }));
     const result = await run(["PATCH", TARGET, "--api-version", "1"]);
     expect(result).toEqual({ status: 202 });
@@ -157,6 +166,12 @@ describe("api passthrough writes", () => {
     ["Microsoft.Web/sites/app1/config/connectionstrings", "list"],
     ["Microsoft.Web/sites/app1/slots/staging/config/appsettings", "list"],
     ["Microsoft.Web/sites/app1/slots/staging/config/connectionstrings", "list"],
+    ["Microsoft.Web/sites/app1/config/publishingcredentials", "list"],
+    ["Microsoft.Web/sites/app1/slots/staging/config/publishingcredentials", "list"],
+    ["Microsoft.Web/sites/app1/functions/work/keys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/slots/staging/functions/work/keys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/host/default/functionKeys", "key1", "PUT"],
+    ["Microsoft.Web/sites/app1/slots/staging/host/default/systemKeys", "key1", "PUT"],
     ["Microsoft.AppConfiguration/configurationStores/store1", "regenerateKey"],
     ["Microsoft.ApiManagement/service/apim1/namedValues/value1", "listValue"],
     ["Microsoft.ApiManagement/service/apim1/workspaces/workspace1/namedValues/value1", "listValue"],
@@ -164,14 +179,14 @@ describe("api passthrough writes", () => {
     ["Microsoft.NotificationHubs/namespaces/notify1/notificationHubs/hub1", "pnsCredentials"],
     ["Microsoft.Compute/disks/disk1", "beginGetAccess"],
     ["Microsoft.Compute/snapshots/snapshot1", "beginGetAccess"],
-  ])("never sends the credential action %s/%s", async (resource, action) => {
+  ])("never sends the credential action %s/%s", async (resource, action, method = "POST") => {
     vi.stubEnv("AZ_AXI_ARM_TOKEN", undefined);
     const representations = [action, action.toUpperCase(), `%${action.charCodeAt(0).toString(16)}${action.slice(1)}`];
     for (const representation of representations) {
       for (const suffix of ["", "/", "?api-version=1", "/?api-version=1"]) {
         const path = `${TARGET}/providers/${resource}/${representation}${suffix}`;
         for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-          await expect(run(["POST", target, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
+          await expect(run([method, target, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
         }
       }
     }

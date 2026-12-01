@@ -7,11 +7,6 @@ const invocation = /(?:^|[\s/=$;|&()<>])az-axi(?:\.(?:[cm]?[jt]s|cmd|exe))?(?:@[
 const execute = /(?:^|[\s;|&()<>])--execute(?=$|[=\s;|&()<>])/;
 const writeMethod = /^(?:post|put|patch|delete)$/i;
 
-function apiWrite(tokens) {
-  const api = tokens.findIndex((token, i) => token === "api" && tokens.slice(0, i).some((t) => invocation.test(t)));
-  return api >= 0 && tokens.slice(api + 1).some((token) => writeMethod.test(token));
-}
-
 function mentionsApiWrite(text) {
   const words = text.split(/[^A-Za-z0-9_-]+/);
   return words.includes("api") && words.some((word) => writeMethod.test(word));
@@ -66,8 +61,7 @@ function needsApproval(command) {
   }
   return groups.some((words) => {
     const text = words.join(" ").replace(/["'\\]/g, "");
-    return invocation.test(text) && (execute.test(text) || apiWrite(words) ||
-      words.some((word) => /\s/.test(word) && apiWrite(word.split(/\s+/))));
+    return invocation.test(text) && (execute.test(text) || mentionsApiWrite(text));
   });
 }
 

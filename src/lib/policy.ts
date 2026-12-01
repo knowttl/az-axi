@@ -194,18 +194,25 @@ const KEY_ROTATION_NAMESPACES = new Set([
   "microsoft.eventhub", "microsoft.notificationhubs", "microsoft.relay", "microsoft.servicebus",
 ]);
 
-function isCredentialAction(s: string[]): boolean {
+function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
   const last = s.at(-1);
   if (s[0] !== "subscriptions" || s[2] !== "resourcegroups" || s[4] !== "providers") return false;
   const provider = s[5];
   const type = s[6];
-  if (last === "regeneratekey") return KEY_ROTATION_TYPES.has(`${provider}/${type}`);
-  if (last === "regeneratekeys") {
-    return type === "namespaces" && KEY_ROTATION_NAMESPACES.has(provider ?? "") && s.at(-3) === "authorizationrules";
+  if (verb === "POST") {
+    if (last === "regeneratekey") return KEY_ROTATION_TYPES.has(`${provider}/${type}`);
+    if (last === "regeneratekeys") {
+      return type === "namespaces" && KEY_ROTATION_NAMESPACES.has(provider ?? "") && s.at(-3) === "authorizationrules";
+    }
   }
-  return provider === "microsoft.web" && type === "sites" &&
-    (s.length === 11 || (s.length === 13 && s[8] === "slots")) &&
-    s.at(-3) === "config" && (s.at(-2) === "appsettings" || s.at(-2) === "connectionstrings") && last === "list";
+  if (provider !== "microsoft.web" || type !== "sites") return false;
+  const route = s.slice(s[8] === "slots" ? 10 : 8);
+  if (verb === "POST") {
+    return route.length === 3 && route[0] === "config" && route[2] === "list" &&
+      (route[1] === "appsettings" || route[1] === "connectionstrings" || route[1] === "publishingcredentials");
+  }
+  return route.length === 4 && ((route[0] === "functions" && route[2] === "keys") ||
+    (route[0] === "host" && route[1] === "default"));
 }
 
 export function classifyRequest({ resource, method, path }: RequestShape): RequestClass {
@@ -217,13 +224,14 @@ export function classifyRequest({ resource, method, path }: RequestShape): Reque
     if (isQueryPost(resource, s)) return "query";
     if (resource === "arm" && isSentinelIncidentRelatedRead(s)) return "query";
     if (resource === "arm" && isPolicyStateQueryRead(s)) return "query";
-    if (SECRET_SET.has(last) || (resource === "arm" && isCredentialAction(s))) return "secret";
+    if (SECRET_SET.has(last) || (resource === "arm" && isCredentialAction(s, verb))) return "secret";
     if (s[s.length - 6] === "providers" && s[s.length - 5] === "microsoft.search" &&
         s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(s[s.length - 2] ?? "")) return "secret";
     if (DESTRUCTIVE_SET.has(last)) return "destructive";
     return "write";
   }
   if (verb === "DELETE") return "destructive";
+  if (verb === "PUT" && resource === "arm" && isCredentialAction(s, verb)) return "secret";
   if ((verb === "PUT" || verb === "PATCH") && (touchesProtectedAuthorizationType(s) || touchesNsgSecurityRule(s))) {
     return "destructive";
   }

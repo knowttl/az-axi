@@ -1,6 +1,6 @@
 # az-axi
 
-Azure inspection and gated operations for agents and the humans running them, with compact TOON output.
+Azure inspection and operations for agents and the humans running them, with compact TOON output.
 
 [![npm version](https://img.shields.io/npm/v/%40knowttl%2Faz-axi)](https://www.npmjs.com/package/@knowttl/az-axi) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%3E%3D22.12.0-green)](package.json) [![npm provenance](https://img.shields.io/badge/npm-provenance-blue)](https://www.npmjs.com/package/@knowttl/az-axi#provenance) [![AXI](https://img.shields.io/badge/AXI-Agent%20eXperience%20Interface-blue)](https://github.com/knowttl)
 
@@ -11,7 +11,8 @@ Azure inspection and gated operations for agents and the humans running them, wi
 Azure CLI JSON and raw REST responses expose more fields than an agent usually needs to choose its next action.
 az-axi provides bounded TOON metadata views, explicit empty states and scoped next-step hints through a shell interface.
 Native commands call Azure REST APIs directly; Azure CLI supplies the default ambient authentication.
-Writes require explicit gates, previews and verification so agents can inspect Azure before proposing a change.
+Named write commands use explicit gates, previews and verification so agents can inspect Azure before proposing a change.
+The raw `api` passthrough sends ARM writes directly.
 
 ## Quickstart
 
@@ -63,8 +64,9 @@ See [hook setup, limits and removal paths](docs/safety.md#agent-approval-hook) t
 ## What it covers
 
 For community catalogs: az-axi is a shell CLI for inspecting Azure inventory, access, activity, security posture and service metadata, with Resource Graph and Log Analytics queries.
-It uses the caller's Azure permissions and configured scope; it does not grant access or provide a comprehensive security audit.
-See [Safety](#safety) for write gates and metadata access boundaries.
+The CLI uses the caller's Azure permissions.
+Named writes also enforce the configured subscription allowlist.
+See [Safety](#safety) for named write gates, passthrough restrictions and metadata access boundaries.
 
 | Group | Purpose | Read/write | Reference |
 | --- | --- | --- | --- |
