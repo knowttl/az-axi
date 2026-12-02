@@ -139,6 +139,24 @@ describe("built CLI exact-leaf routing with fake transport", () => {
     expect(result.stderr).toContain('"$top":1000');
   });
 
+  it("supports --no-truncate on graph query while keeping --first and documents truncation in help", () => {
+    const longText = "z".repeat(250);
+    const page = { totalRecords: 1, count: 1, data: [{ name: "r", note: longText }] };
+    const result = run(["graph", "query", "-q", "Resources", "--no-truncate", "--first", "2"], "", page);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('"$top":2');
+    expect(result.stdout).toContain(longText);
+
+    const graphHelp = run(["graph", "query", "--help"]);
+    const rgHelp = run(["rg", "query", "--help"]);
+    expect(graphHelp.status).toBe(0);
+    expect(rgHelp.status).toBe(0);
+    expect(graphHelp.stdout).toContain("--no-truncate");
+    expect(graphHelp.stdout).toContain("200 chars");
+    expect(rgHelp.stdout).toContain("--no-truncate");
+    expect(rgHelp.stdout).toContain("200 chars");
+  });
+
   it("sends all explicitly selected management groups and preserves them in pagination hints", () => {
     const result = run(["graph", "query", "-q", "Resources", "--management-groups", "parent", "other"], "", { ...resourceGraphPage, $skipToken: "next-page" });
     expect(result.status).toBe(0);
