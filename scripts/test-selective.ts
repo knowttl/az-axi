@@ -101,6 +101,41 @@ const CLI_ENTRYPOINTS = new Set<string>([
 
 const REGISTRY_FILE = "src/lib/registry.ts";
 const REGISTRY_LOADER_SYMBOLS = new Set<string>(["COMMANDS", "runCommand"]);
+export const REGISTRY_SCOPED_TESTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "test/resourcePaging.test.ts": new Set([
+    "src/commands/sub.ts",
+    "src/commands/account.ts",
+    "src/commands/group.ts",
+    "src/commands/resource.ts",
+    "src/commands/network.ts",
+    "src/commands/storage.ts",
+    "src/commands/keyvault.ts",
+    "src/commands/acr.ts",
+  ]),
+  "test/remainingPaging.test.ts": new Set([
+    "src/commands/activity.ts",
+    "src/commands/defender.ts",
+    "src/commands/rbac.ts",
+    "src/commands/exposure.ts",
+    "src/commands/monitor.ts",
+    "src/commands/security.ts",
+    "src/commands/policy.ts",
+    "src/commands/lock.ts",
+    "src/commands/denyAssignment.ts",
+    "src/commands/role.ts",
+    "src/commands/vm.ts",
+    "src/commands/vmss.ts",
+    "src/commands/disk.ts",
+    "src/commands/sentinel.ts",
+  ]),
+  "test/kqlValidation.test.ts": new Set([
+    "src/commands/logs.ts",
+    "src/commands/rg.ts",
+  ]),
+  "test/keyvaultReads.test.ts": new Set([
+    "src/commands/keyvault.ts",
+  ]),
+};
 
 export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/account.ts": [
@@ -378,9 +413,10 @@ const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?)$/;
 const MAPPED_PATHS = new Set<string>([
   ...Object.keys(LEAF_TEST_MAP),
   ...Object.values(LEAF_TEST_MAP).flat(),
+  ...Object.keys(REGISTRY_SCOPED_TESTS),
   ...BENCHMARK_TESTS,
 ]);
-const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'](\.[^"']+)["']/g;
+const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([^;"']*?)\s+from\s+["'](\.[^"']+)["']/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)'|`(\.(?:[^`$\\\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
 const REQUIRE_IMPORT_RE = /\brequire\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)')\s*\)/g;
@@ -436,7 +472,7 @@ function walkSourceFiles(root: string, relDir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const relPath = posix.join(relDir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "fixtures") continue;
+      if (entry.name === "node_modules" || entry.name === "dist") continue;
       results.push(...walkSourceFiles(root, relPath));
     } else if (SOURCE_FILE_RE.test(entry.name)) {
       results.push(relPath);
@@ -592,19 +628,24 @@ function collectAffectedTests(
   interface QueueItem {
     file: string;
     filterSymbols: Set<string> | null;
+    viaRegistryCommand: string | null;
   }
 
-  const visited = new Set<string>([`${filePath}:*`]);
-  const queue: QueueItem[] = [{ file: filePath, filterSymbols: null }];
+  const visited = new Set<string>([`${filePath}:*:`]);
+  const queue: QueueItem[] = [{ file: filePath, filterSymbols: null, viaRegistryCommand: null }];
 
   while (queue.length > 0) {
-    const { file: current, filterSymbols } = queue.shift()!;
+    const { file: current, filterSymbols, viaRegistryCommand } = queue.shift()!;
     const edges = reverseGraph.get(current);
     if (!edges) continue;
     for (const edge of edges.values()) {
       if (filterSymbols !== null && !edgeMatchesSymbols(edge, filterSymbols)) continue;
       const importer = edge.importer;
       if (isTestFile(importer)) {
+        if (viaRegistryCommand !== null) {
+          const allowedHandlers = REGISTRY_SCOPED_TESTS[importer];
+          if (allowedHandlers !== undefined && !allowedHandlers.has(viaRegistryCommand)) continue;
+        }
         selected.add(importer);
         continue;
       }
@@ -614,8 +655,10 @@ function collectAffectedTests(
         edge.hasDynamicImport;
 
       let nextFilter: Set<string> | null = null;
+      let nextRegistryCommand: string | null = viaRegistryCommand;
       if (isRegistryDynamicLoader) {
         nextFilter = REGISTRY_LOADER_SYMBOLS;
+        nextRegistryCommand = current;
       } else if (FULL_SUITE_SET.has(importer) && !CLI_ENTRYPOINTS.has(importer)) {
         return {
           tests: [],
@@ -624,10 +667,10 @@ function collectAffectedTests(
       }
 
       addMappedTests(importer);
-      const visitKey = `${importer}:${nextFilter === null ? "*" : [...nextFilter].sort().join(",")}`;
+      const visitKey = `${importer}:${nextFilter === null ? "*" : [...nextFilter].sort().join(",")}:${nextRegistryCommand ?? ""}`;
       if (visited.has(visitKey)) continue;
       visited.add(visitKey);
-      queue.push({ file: importer, filterSymbols: nextFilter });
+      queue.push({ file: importer, filterSymbols: nextFilter, viaRegistryCommand: nextRegistryCommand });
     }
   }
   return { tests: [...selected].sort(), fallbackReason: null };

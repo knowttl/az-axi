@@ -9,6 +9,7 @@ import { COMMAND_LEAVES } from "../src/lib/registry.js";
 import {
   FULL_SUITE_EXACT,
   LEAF_TEST_MAP,
+  REGISTRY_SCOPED_TESTS,
   getChangedFiles,
   planSelectiveRun,
 } from "../scripts/test-selective.ts";
@@ -104,7 +105,13 @@ describe("selective test planner", () => {
     const tagPlan = planSelectiveRun(["src/commands/tag.ts"], ROOT);
     expect(tagPlan.mode).toBe("selective");
     expect(tagPlan.tests).toContain("test/tagUpdate.test.ts");
+    expect(tagPlan.tests).toContain("test/policy.test.ts");
+    expect(tagPlan.tests).toContain("test/registry.test.ts");
     expect(tagPlan.tests).not.toContain("test/sentinelIncidentsCli.test.ts");
+    expect(tagPlan.tests).not.toContain("test/resourcePaging.test.ts");
+    expect(tagPlan.tests).not.toContain("test/remainingPaging.test.ts");
+    expect(tagPlan.tests).not.toContain("test/kqlValidation.test.ts");
+    expect(tagPlan.tests).not.toContain("test/keyvaultReads.test.ts");
 
     const acrPlan = planSelectiveRun(["src/commands/acr.ts"], ROOT);
     expect(acrPlan.mode).toBe("selective");
@@ -125,6 +132,8 @@ describe("selective test planner", () => {
     expect(subPlan.mode).toBe("selective");
     expect(subPlan.tests).toContain("test/cli.test.ts");
     expect(subPlan.tests).toContain("test/toonCompatibility.test.ts");
+    expect(subPlan.tests).toContain("test/resourcePaging.test.ts");
+    expect(subPlan.tests).not.toContain("test/remainingPaging.test.ts");
 
     const apiPlan = planSelectiveRun(["src/commands/api.ts"], ROOT);
     expect(apiPlan.mode).toBe("selective");
@@ -151,6 +160,33 @@ describe("selective test planner", () => {
     expect(sentinelPlan.mode).toBe("selective");
     expect(sentinelPlan.tests).toContain("test/benchmarkHarness.test.ts");
     expect(sentinelPlan.tests).toContain("test/identifiers.test.ts");
+    expect(sentinelPlan.tests).toContain("test/remainingPaging.test.ts");
+    expect(sentinelPlan.tests).not.toContain("test/resourcePaging.test.ts");
+  });
+
+  it("traverses fixture helpers for leaf changes while keeping full-suite fallback for fixture edits", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-fixture-edge-"));
+    try {
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test/fixtures"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
+      writeFileSync(join(dir, "test/fixtures/freshHelper.ts"), "import { value } from \"../../src/lib/freshLeaf.js\";\nexport const wrapped = value + 1;\n");
+      writeFileSync(join(dir, "test/freshDirect.test.ts"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const a = value;\n");
+      writeFileSync(join(dir, "test/freshFixtureConsumer.test.ts"), "import { wrapped } from \"./fixtures/freshHelper.js\";\nexport const b = wrapped;\n");
+
+      const leafPlan = planSelectiveRun(["src/lib/freshLeaf.ts"], dir);
+      expect(leafPlan.mode).toBe("selective");
+      expect(leafPlan.tests).toEqual([
+        "test/freshDirect.test.ts",
+        "test/freshFixtureConsumer.test.ts",
+      ]);
+
+      const fixtureEditPlan = planSelectiveRun(["test/fixtures/freshHelper.ts"], dir);
+      expect(fixtureEditPlan.mode).toBe("full");
+      expect(fixtureEditPlan.reasons.some((reason) => reason.includes("test/fixtures/freshHelper.ts"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("selects benchmarkHarness.test.ts for every handler replayed by benchmark scenarios", () => {
@@ -347,6 +383,13 @@ describe("selective test planner", () => {
       expect(tests.length, `${sourceFile} must map to at least one test`).toBeGreaterThan(0);
       for (const testFile of tests) {
         expect(existsSync(join(ROOT, testFile)), `${testFile} must exist`).toBe(true);
+      }
+    }
+    for (const [testFile, handlers] of Object.entries(REGISTRY_SCOPED_TESTS)) {
+      expect(existsSync(join(ROOT, testFile)), `${testFile} must exist`).toBe(true);
+      expect(handlers.size, `${testFile} must list at least one handler`).toBeGreaterThan(0);
+      for (const handlerFile of handlers) {
+        expect(existsSync(join(ROOT, handlerFile)), `${handlerFile} must exist`).toBe(true);
       }
     }
     for (const srcFile of walkTs("src")) {
