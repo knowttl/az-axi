@@ -13,6 +13,7 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm typecheck
 pnpm lint
+pnpm test:selective
 pnpm test
 pnpm skill:check
 node dist/bin/az-axi.js --help
