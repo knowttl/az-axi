@@ -158,21 +158,29 @@ describe("rg query", () => {
 
   it("keeps ARM resource IDs longer than 200 chars whole without truncation", async () => {
     const subnetId = `/subscriptions/${SUB_A}/resourcegroups/rg-network-production-westus2-001/providers/microsoft.network/virtualnetworks/vnet-hub-production-westus2-001/subnets/snet-application-workload-tier-production-001`;
+    const alertId = `/subscriptions/${SUB_A}/resourceGroups/rg-monitoring-production-westus2-001/providers/Microsoft.Insights/metricAlerts/Production Application Tier High CPU Utilization Alert Rule 001 West US 2`;
+    const fakeIdPath = `/subscriptions/latest/${"a".repeat(220)}`;
     expect(subnetId.length).toBeGreaterThan(200);
+    expect(alertId.length).toBeGreaterThan(200);
+    expect(fakeIdPath.length).toBeGreaterThan(200);
     sendMock.mockResolvedValue({
       status: 200,
       headers: headers(),
       body: {
         totalRecords: 1,
         count: 1,
-        data: [{ id: subnetId, subnetId, note: "z".repeat(250) }],
+        data: [{ id: subnetId, subnetId, alertId, fakeIdPath, note: "z".repeat(250) }],
       },
       clientRequestId: "req-1",
     });
 
-    const rows = (await run(["query", "Resources | project id, subnetId, note", "--fields", "id,subnetId,note"])).rows as Array<Record<string, unknown>>;
+    const rows = (
+      await run(["query", "Resources | project id, subnetId, alertId, fakeIdPath, note", "--fields", "id,subnetId,alertId,fakeIdPath,note"])
+    ).rows as Array<Record<string, unknown>>;
     expect(rows[0]?.["id"]).toBe(subnetId);
     expect(rows[0]?.["subnetId"]).toBe(subnetId);
+    expect(rows[0]?.["alertId"]).toBe(alertId);
+    expect(String(rows[0]?.["fakeIdPath"])).toContain(`truncated, ${fakeIdPath.length} chars total`);
     expect(String(rows[0]?.["note"])).toContain("truncated, 250 chars total");
   });
 

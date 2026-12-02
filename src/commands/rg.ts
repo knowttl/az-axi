@@ -17,7 +17,45 @@ const KNOWN_FLAGS = commandFlags("rg query");
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
 const CELL_TRUNCATE = 200;
-const ARM_RESOURCE_ID = /^\/(?:subscriptions\/[^/\s]+|providers\/[^/\s]+)(?:\/[^/\s]+)+$/i;
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ARM_NAMESPACE = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/i;
+const ARM_TYPE_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/i;
+
+function validArmName(segment: string): boolean {
+  return segment.trim().length > 0 && segment !== "." && segment !== ".." && !/[\r\n]/.test(segment);
+}
+
+function isArmResourceId(value: string): boolean {
+  if (!value.startsWith("/") || /[\r\n]/.test(value)) return false;
+  const parts = value.slice(1).split("/");
+  let i = 0;
+  if (parts[0]?.toLowerCase() === "subscriptions") {
+    if (!parts[1] || !GUID.test(parts[1])) return false;
+    i = 2;
+    if (parts[i]?.toLowerCase() === "resourcegroups") {
+      if (!parts[i + 1] || !validArmName(parts[i + 1]!)) return false;
+      i += 2;
+    }
+    if (i === parts.length) return true;
+  }
+  if (i >= parts.length || parts[i]?.toLowerCase() !== "providers") return false;
+  while (i < parts.length) {
+    if (parts[i]?.toLowerCase() !== "providers") return false;
+    const ns = parts[i + 1];
+    if (!ns || !ARM_NAMESPACE.test(ns)) return false;
+    i += 2;
+    let pairs = 0;
+    while (i < parts.length && parts[i]?.toLowerCase() !== "providers") {
+      const type = parts[i];
+      const name = parts[i + 1];
+      if (!type || !name || !ARM_TYPE_SEGMENT.test(type) || !validArmName(name)) return false;
+      i += 2;
+      pairs++;
+    }
+    if (pairs === 0) return false;
+  }
+  return true;
+}
 
 interface ResourceGraphResponse {
   totalRecords?: number;
@@ -74,7 +112,7 @@ function formatCell(value: unknown, noTruncate: boolean): unknown {
     return noTruncate ? text : truncate(text, CELL_TRUNCATE).text;
   }
   if (typeof value === "string") {
-    return noTruncate || ARM_RESOURCE_ID.test(value) ? value : truncate(value, CELL_TRUNCATE).text;
+    return noTruncate || isArmResourceId(value) ? value : truncate(value, CELL_TRUNCATE).text;
   }
   return value;
 }
