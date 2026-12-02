@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseAst } from "vite";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -165,6 +166,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/routerCli.test.ts",
     "test/cli.test.ts",
     "test/toonCompatibility.test.ts",
+    "test/opStatus.test.ts",
   ],
   "src/commands/auth.ts": [
     "test/auth.test.ts",
@@ -416,10 +418,6 @@ const MAPPED_PATHS = new Set<string>([
   ...Object.keys(REGISTRY_SCOPED_TESTS),
   ...BENCHMARK_TESTS,
 ]);
-const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([^;"']*?)\s+from\s+["'](\.[^"']+)["']/g;
-const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)'|`(\.(?:[^`$\\\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
-const REQUIRE_IMPORT_RE = /\brequire\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)')\s*\)/g;
 
 interface ReverseEdge {
   importer: string;
@@ -498,22 +496,54 @@ function resolveRelativeImport(root: string, fromFile: string, specifier: string
   return null;
 }
 
-function parseImportSymbols(clause: string): string[] {
-  const trimmed = clause.trim();
-  const braceMatch = /\{([\s\S]*)\}/.exec(trimmed);
-  if (!braceMatch) return ["*"];
-  const beforeBrace = trimmed.slice(0, braceMatch.index).trim();
-  if (beforeBrace.length > 0 && beforeBrace !== "type") return ["*"];
-  const body = braceMatch[1]!;
-  const names: string[] = [];
-  for (const rawPart of body.split(",")) {
-    const part = rawPart.trim().replace(/^type\s+/, "");
-    if (part.length === 0) continue;
-    const asParts = part.split(/\s+as\s+/);
-    const symbol = asParts[0]!.trim();
-    if (symbol.length > 0) names.push(symbol);
+interface AstNode {
+  type: string;
+  [key: string]: unknown;
+}
+
+function langForFile(filePath: string): "ts" | "tsx" | "js" | "jsx" {
+  if (filePath.endsWith(".tsx")) return "tsx";
+  if (filePath.endsWith(".jsx")) return "jsx";
+  if (filePath.endsWith(".ts") || filePath.endsWith(".mts") || filePath.endsWith(".cts")) return "ts";
+  return "js";
+}
+
+function staticStringValue(node: unknown): string | null {
+  if (typeof node !== "object" || node === null) return null;
+  const candidate = node as AstNode;
+  if (candidate.type === "Literal" && typeof candidate.value === "string") {
+    return candidate.value;
   }
-  return names.length > 0 ? names : ["*"];
+  if (candidate.type === "TemplateLiteral") {
+    const expressions = candidate.expressions;
+    const quasis = candidate.quasis;
+    if (Array.isArray(expressions) && expressions.length === 0 && Array.isArray(quasis) && quasis.length === 1) {
+      const quasi = quasis[0] as { value?: { cooked?: string | null; raw?: string } };
+      return quasi.value?.cooked ?? quasi.value?.raw ?? null;
+    }
+  }
+  return null;
+}
+
+function symbolName(node: unknown): string | null {
+  if (typeof node !== "object" || node === null) return null;
+  const candidate = node as AstNode;
+  if (candidate.type === "Identifier" && typeof candidate.name === "string") return candidate.name;
+  if (candidate.type === "Literal" && typeof candidate.value === "string") return candidate.value;
+  return null;
+}
+
+function walkAst(node: unknown, visit: (node: AstNode) => void): void {
+  if (typeof node !== "object" || node === null) return;
+  if (Array.isArray(node)) {
+    for (const item of node) walkAst(item, visit);
+    return;
+  }
+  const astNode = node as AstNode;
+  if (typeof astNode.type === "string") visit(astNode);
+  for (const value of Object.values(astNode)) {
+    if (typeof value === "object" && value !== null) walkAst(value, visit);
+  }
 }
 
 function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target: string, importer: string): ReverseEdge {
@@ -535,6 +565,90 @@ function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target:
   return edge;
 }
 
+interface ExtractedImport {
+  specifier: string;
+  isDynamic: boolean;
+  symbols: string[];
+}
+
+const IMPORT_PARSE_CACHE = new Map<string, ExtractedImport[]>();
+
+function extractImportsFromSource(text: string, lang: "ts" | "tsx" | "js" | "jsx"): ExtractedImport[] {
+  const cacheKey = `${lang}\0${text}`;
+  const cached = IMPORT_PARSE_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
+  let ast: unknown;
+  try {
+    ast = parseAst(text, { lang });
+  } catch {
+    IMPORT_PARSE_CACHE.set(cacheKey, []);
+    return [];
+  }
+  const extracted: ExtractedImport[] = [];
+  walkAst(ast, (node) => {
+    if (node.type === "ImportDeclaration") {
+      const specifier = staticStringValue(node.source);
+      if (!specifier || !specifier.startsWith(".")) return;
+      const specifiers = Array.isArray(node.specifiers) ? (node.specifiers as AstNode[]) : [];
+      if (specifiers.length === 0) {
+        extracted.push({ specifier, isDynamic: false, symbols: ["*"] });
+        return;
+      }
+      const symbols: string[] = [];
+      for (const item of specifiers) {
+        if (item.type === "ImportSpecifier") {
+          symbols.push(symbolName(item.imported) ?? "*");
+        } else {
+          symbols.push("*");
+        }
+      }
+      extracted.push({ specifier, isDynamic: false, symbols });
+      return;
+    }
+    if (node.type === "ExportNamedDeclaration") {
+      const specifier = staticStringValue(node.source);
+      if (!specifier || !specifier.startsWith(".")) return;
+      const specifiers = Array.isArray(node.specifiers) ? (node.specifiers as AstNode[]) : [];
+      if (specifiers.length === 0) {
+        extracted.push({ specifier, isDynamic: false, symbols: ["*"] });
+        return;
+      }
+      const symbols: string[] = [];
+      for (const item of specifiers) {
+        if (item.type === "ExportSpecifier") {
+          symbols.push(symbolName(item["local"]) ?? "*");
+        } else {
+          symbols.push("*");
+        }
+      }
+      extracted.push({ specifier, isDynamic: false, symbols });
+      return;
+    }
+    if (node.type === "ExportAllDeclaration") {
+      const specifier = staticStringValue(node.source);
+      if (!specifier || !specifier.startsWith(".")) return;
+      extracted.push({ specifier, isDynamic: false, symbols: ["*"] });
+      return;
+    }
+    if (node.type === "ImportExpression") {
+      const specifier = staticStringValue(node.source);
+      if (!specifier || !specifier.startsWith(".")) return;
+      extracted.push({ specifier, isDynamic: true, symbols: ["*"] });
+      return;
+    }
+    if (node.type === "CallExpression") {
+      const callee = node.callee as AstNode | undefined;
+      if (callee?.type !== "Identifier" || callee.name !== "require") return;
+      const args = Array.isArray(node.arguments) ? node.arguments : [];
+      const specifier = staticStringValue(args[0]);
+      if (!specifier || !specifier.startsWith(".")) return;
+      extracted.push({ specifier, isDynamic: false, symbols: ["*"] });
+    }
+  });
+  IMPORT_PARSE_CACHE.set(cacheKey, extracted);
+  return extracted;
+}
+
 function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseEdge>> {
   const files = [
     ...walkSourceFiles(root, "src"),
@@ -550,42 +664,13 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
     } catch {
       continue;
     }
-    for (const match of text.matchAll(STATIC_IMPORT_RE)) {
-      const clause = match[2] ?? "";
-      const specifier = match[3];
-      if (!specifier) continue;
-      const target = resolveRelativeImport(root, file, specifier);
+    for (const item of extractImportsFromSource(text, langForFile(file))) {
+      const target = resolveRelativeImport(root, file, item.specifier);
       if (!target) continue;
       const edge = getOrCreateEdge(reverse, target, file);
-      edge.hasStaticEdge = true;
-      for (const symbol of parseImportSymbols(clause)) edge.importedSymbols.add(symbol);
-    }
-    for (const match of text.matchAll(SIDE_EFFECT_IMPORT_RE)) {
-      const specifier = match[1];
-      if (!specifier) continue;
-      const target = resolveRelativeImport(root, file, specifier);
-      if (!target) continue;
-      const edge = getOrCreateEdge(reverse, target, file);
-      edge.hasStaticEdge = true;
-      edge.importedSymbols.add("*");
-    }
-    for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
-      const specifier = match[1] ?? match[2] ?? match[3];
-      if (!specifier) continue;
-      const target = resolveRelativeImport(root, file, specifier);
-      if (!target) continue;
-      const edge = getOrCreateEdge(reverse, target, file);
-      edge.hasDynamicImport = true;
-      edge.importedSymbols.add("*");
-    }
-    for (const match of text.matchAll(REQUIRE_IMPORT_RE)) {
-      const specifier = match[1] ?? match[2];
-      if (!specifier) continue;
-      const target = resolveRelativeImport(root, file, specifier);
-      if (!target) continue;
-      const edge = getOrCreateEdge(reverse, target, file);
-      edge.hasStaticEdge = true;
-      edge.importedSymbols.add("*");
+      if (item.isDynamic) edge.hasDynamicImport = true;
+      else edge.hasStaticEdge = true;
+      for (const symbol of item.symbols) edge.importedSymbols.add(symbol);
     }
   }
   return reverse;

@@ -139,6 +139,7 @@ describe("selective test planner", () => {
     expect(apiPlan.mode).toBe("selective");
     expect(apiPlan.tests).toContain("test/cli.test.ts");
     expect(apiPlan.tests).toContain("test/toonCompatibility.test.ts");
+    expect(apiPlan.tests).toContain("test/opStatus.test.ts");
 
     const monitorPlan = planSelectiveRun(["src/commands/monitor.ts"], ROOT);
     expect(monitorPlan.mode).toBe("selective");
@@ -170,7 +171,7 @@ describe("selective test planner", () => {
       mkdirSync(join(dir, "src/lib"), { recursive: true });
       mkdirSync(join(dir, "test/fixtures"), { recursive: true });
       writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
-      writeFileSync(join(dir, "test/fixtures/freshHelper.ts"), "import { value } from \"../../src/lib/freshLeaf.js\";\nexport const wrapped = value + 1;\n");
+      writeFileSync(join(dir, "test/fixtures/freshHelper.ts"), "import { value /* leaf's value; */ } from \"../../src/lib/freshLeaf.js\";\nexport const wrapped = value + 1;\n");
       writeFileSync(join(dir, "test/freshDirect.test.ts"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const a = value;\n");
       writeFileSync(join(dir, "test/freshFixtureConsumer.test.ts"), "import { wrapped } from \"./fixtures/freshHelper.js\";\nexport const b = wrapped;\n");
 
