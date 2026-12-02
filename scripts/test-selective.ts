@@ -324,7 +324,7 @@ const MAPPED_PATHS = new Set<string>([
 ]);
 const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'](\.[^"']+)["']/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)'|`(\.(?:[^`$\\\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
 
 interface ReverseEdge {
   importer: string;
@@ -470,7 +470,7 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       edge.importedSymbols.add("*");
     }
     for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
-      const specifier = match[1];
+      const specifier = match[1] ?? match[2] ?? match[3];
       if (!specifier) continue;
       const target = resolveRelativeImport(root, file, specifier);
       if (!target) continue;

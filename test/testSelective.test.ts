@@ -112,16 +112,20 @@ describe("selective test planner", () => {
     expect(acrPlan.tests).not.toContain("test/monitorReadsCli.test.ts");
   });
 
-  it("follows literal dynamic imports and accepts new leaf files without manual map entries", () => {
+  it("follows quoted and template-literal dynamic imports for mixed consumers without manual map entries", () => {
     const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-graph-"));
     try {
       mkdirSync(join(dir, "src/lib"), { recursive: true });
       mkdirSync(join(dir, "test"), { recursive: true });
       writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
       writeFileSync(join(dir, "test/freshLeafDynamic.test.ts"), "export async function load() { return import(\"../src/lib/freshLeaf.js\"); }\n");
+      writeFileSync(join(dir, "test/freshLeafTemplate.test.ts"), "export async function load() { return import(`../src/lib/freshLeaf.js`); }\n");
       const plan = planSelectiveRun(["src/lib/freshLeaf.ts"], dir);
       expect(plan.mode).toBe("selective");
-      expect(plan.tests).toEqual(["test/freshLeafDynamic.test.ts"]);
+      expect(plan.tests).toEqual([
+        "test/freshLeafDynamic.test.ts",
+        "test/freshLeafTemplate.test.ts",
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
