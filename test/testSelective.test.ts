@@ -1,4 +1,6 @@
-import { existsSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -6,6 +8,7 @@ import {
   DOCS_ONLY_EXACT,
   FULL_SUITE_EXACT,
   LEAF_TEST_MAP,
+  getChangedFiles,
   planSelectiveRun,
 } from "../scripts/test-selective.ts";
 
@@ -59,6 +62,7 @@ describe("selective test planner", () => {
     "src/bin/az-axi-hook.ts",
     "src/help.ts",
     "src/response-diagnostics.ts",
+    "src/lib/acrHelp.ts",
     "src/lib/client.ts",
     "src/lib/registry.ts",
     "src/lib/policy.ts",
@@ -92,6 +96,24 @@ describe("selective test planner", () => {
     expect(plan.tests).not.toContain("test/sentinelIncidentsCli.test.ts");
   });
 
+  it("preserves tests reached through client.ts named re-exports", () => {
+    const acrPlan = planSelectiveRun(["src/lib/acrMetadata.ts"], ROOT);
+    expect(acrPlan.mode).toBe("selective");
+    expect(acrPlan.tests).toContain("test/acrMetadata.test.ts");
+    expect(acrPlan.tests).toContain("test/response-diagnostics.test.ts");
+    expect(acrPlan.tests).not.toContain("test/sentinelIncidentsCli.test.ts");
+
+    const kvPlan = planSelectiveRun(["src/lib/keyvaultMetadata.ts"], ROOT);
+    expect(kvPlan.mode).toBe("selective");
+    expect(kvPlan.tests).toContain("test/keyvaultMetadata.test.ts");
+    expect(kvPlan.tests).toContain("test/response-diagnostics.test.ts");
+
+    const storagePlan = planSelectiveRun(["src/lib/storageMetadata.ts"], ROOT);
+    expect(storagePlan.mode).toBe("selective");
+    expect(storagePlan.tests).toContain("test/storageMetadata.test.ts");
+    expect(storagePlan.tests).toContain("test/response-diagnostics.test.ts");
+  });
+
   it("includes subprocess CLI tests for leaf command files", () => {
     const tagPlan = planSelectiveRun(["src/commands/tag.ts"], ROOT);
     expect(tagPlan.mode).toBe("selective");
@@ -104,6 +126,45 @@ describe("selective test planner", () => {
     expect(acrPlan.tests).toContain("test/acrReadsCli.test.ts");
     expect(acrPlan.tests).toContain("test/acrMetadata.test.ts");
     expect(acrPlan.tests).not.toContain("test/monitorReadsCli.test.ts");
+  });
+
+  it("follows literal dynamic imports and accepts new leaf files without manual map entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-graph-"));
+    try {
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
+      writeFileSync(join(dir, "test/freshLeafDynamic.test.ts"), "export async function load() { return import(\"../src/lib/freshLeaf.js\"); }\n");
+      const plan = planSelectiveRun(["src/lib/freshLeaf.ts"], dir);
+      expect(plan.mode).toBe("selective");
+      expect(plan.tests).toEqual(["test/freshLeafDynamic.test.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies both paths when git renames a shared test helper into docs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-rename-"));
+    try {
+      const git = (args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      git(["init", "-b", "main"]);
+      git(["config", "user.email", "test@example.com"]);
+      git(["config", "user.name", "Test"]);
+      mkdirSync(join(dir, "test"), { recursive: true });
+      mkdirSync(join(dir, "docs"), { recursive: true });
+      writeFileSync(join(dir, "test/samples.ts"), "export const sample = 1;\n");
+      git(["add", "."]);
+      git(["commit", "-m", "initial"]);
+      git(["mv", "test/samples.ts", "docs/samples.md"]);
+      const changed = getChangedFiles("HEAD", dir);
+      expect(changed.error).toBeUndefined();
+      expect(changed.files).toEqual(["docs/samples.md", "test/samples.ts"]);
+      const plan = planSelectiveRun(changed.files, dir);
+      expect(plan.mode).toBe("full");
+      expect(plan.reasons.some((reason) => reason.includes("test/samples.ts"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("runs skill tests when SKILL.md changes", () => {
@@ -130,7 +191,7 @@ describe("selective test planner", () => {
     expect(plan.reasons.some((reason) => reason.includes("src/lib/client.ts"))).toBe(true);
   });
 
-  it("keeps explicit fallback, docs, and leaf lists aligned with files on disk", () => {
+  it("keeps explicit lists aligned with disk and verifies every source file resolves cleanly", () => {
     for (const filePath of [...DOCS_ONLY_EXACT, ...FULL_SUITE_EXACT]) {
       expect(existsSync(join(ROOT, filePath)), `${filePath} must exist`).toBe(true);
     }
@@ -141,8 +202,9 @@ describe("selective test planner", () => {
         expect(existsSync(join(ROOT, testFile)), `${testFile} must exist`).toBe(true);
       }
     }
-    const accounted = new Set<string>([...FULL_SUITE_EXACT, ...Object.keys(LEAF_TEST_MAP)]);
-    const unmappedSrc = walkTs("src").filter((filePath) => !accounted.has(filePath));
-    expect(unmappedSrc).toEqual([]);
+    for (const srcFile of walkTs("src")) {
+      const plan = planSelectiveRun([srcFile], ROOT);
+      expect(plan.mode === "full" || (plan.mode === "selective" && plan.tests.length > 0), `${srcFile} must resolve to selective tests or full fallback`).toBe(true);
+    }
   });
 });

@@ -40,11 +40,14 @@ export const FULL_SUITE_EXACT: readonly string[] = [
   "src/bin/az-axi.ts",
   "src/help.ts",
   "src/response-diagnostics.ts",
+  "src/lib/acrHelp.ts",
   "src/lib/apiVersions.ts",
   "src/lib/args.ts",
   "src/lib/argv.ts",
   "src/lib/auth.ts",
+  "src/lib/azHelp.ts",
   "src/lib/client.ts",
+  "src/lib/computeHelp.ts",
   "src/lib/config.ts",
   "src/lib/context.ts",
   "src/lib/diff.ts",
@@ -55,20 +58,27 @@ export const FULL_SUITE_EXACT: readonly string[] = [
   "src/lib/format.ts",
   "src/lib/gates.ts",
   "src/lib/governance.ts",
+  "src/lib/governanceHelp.ts",
+  "src/lib/keyvaultHelp.ts",
   "src/lib/lro.ts",
+  "src/lib/monitorHelp.ts",
   "src/lib/nativeGraph.ts",
   "src/lib/nativePaging.ts",
+  "src/lib/networkHelp.ts",
   "src/lib/paths.ts",
   "src/lib/policy.ts",
   "src/lib/privateFile.ts",
   "src/lib/queries.ts",
   "src/lib/redact.ts",
   "src/lib/registry.ts",
+  "src/lib/roleHelp.ts",
   "src/lib/roles.ts",
   "src/lib/router.ts",
   "src/lib/scope.ts",
+  "src/lib/securityHelp.ts",
   "src/lib/shell.ts",
   "src/lib/stdin.ts",
+  "src/lib/storageHelp.ts",
   "src/lib/time.ts",
   "src/lib/version.ts",
   "src/lib/writeLog.ts",
@@ -80,10 +90,13 @@ export const FULL_SUITE_PREFIXES: readonly string[] = [
   "test/__snapshots__/",
 ];
 
-const GRAPH_HUB_STOP_FILES = new Set<string>([
-  "src/lib/registry.ts",
-  "src/lib/client.ts",
+const CLI_ENTRYPOINTS = new Set<string>([
+  "src/bin/az-axi.ts",
+  "src/bin/az-axi-hook.ts",
 ]);
+
+const REGISTRY_FILE = "src/lib/registry.ts";
+const REGISTRY_LOADER_SYMBOLS = new Set<string>(["COMMANDS", "runCommand"]);
 
 export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/account.ts": [
@@ -244,18 +257,10 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/computeReads.test.ts",
     "test/computeReadsCli.test.ts",
   ],
-  "src/lib/acrHelp.ts": [
-    "test/acrReads.test.ts",
-    "test/acrReadsCli.test.ts",
-  ],
   "src/lib/acrMetadata.ts": [
     "test/acrMetadata.test.ts",
     "test/acrReads.test.ts",
     "test/acrReadsCli.test.ts",
-  ],
-  "src/lib/azHelp.ts": [
-    "test/azPassthrough.test.ts",
-    "test/azReadCatalogue.test.ts",
   ],
   "src/lib/azReadCatalogue.ts": [
     "test/azPassthrough.test.ts",
@@ -265,22 +270,12 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/claudeGuard.test.ts",
     "test/claudeGuardSetup.test.ts",
   ],
-  "src/lib/computeHelp.ts": [
-    "test/computeReads.test.ts",
-    "test/computeReadsCli.test.ts",
-  ],
-  "src/lib/governanceHelp.ts": [
-    "test/governanceReads.test.ts",
-    "test/governanceReadsCli.test.ts",
-  ],
   "src/lib/hook.ts": [
     "test/hook.test.ts",
+    "test/toonCompatibility.test.ts",
   ],
   "src/lib/hookTarget.ts": [
     "test/hookTarget.test.ts",
-  ],
-  "src/lib/keyvaultHelp.ts": [
-    "test/keyvaultReads.test.ts",
   ],
   "src/lib/keyvaultMetadata.ts": [
     "test/keyvaultMetadata.test.ts",
@@ -290,36 +285,15 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/kusto.test.ts",
     "test/kqlValidation.test.ts",
   ],
-  "src/lib/monitorHelp.ts": [
-    "test/monitorReadsCli.test.ts",
-  ],
-  "src/lib/networkHelp.ts": [
-    "test/networkReads.test.ts",
-    "test/networkReadsCli.test.ts",
-    "test/nsgRuleCreate.test.ts",
-  ],
   "src/lib/principals.ts": [
     "test/principals.test.ts",
     "test/rbacList.test.ts",
-  ],
-  "src/lib/roleHelp.ts": [
-    "test/roleDefenderReads.test.ts",
-    "test/roleDefenderReadsCli.test.ts",
-  ],
-  "src/lib/securityHelp.ts": [
-    "test/roleDefenderReads.test.ts",
-    "test/roleDefenderReadsCli.test.ts",
-    "test/defenderAlertUpdate.test.ts",
   ],
   "src/lib/skill.ts": [
     "test/skill.test.ts",
   ],
   "src/lib/skillHint.ts": [
     "test/skillHint.test.ts",
-  ],
-  "src/lib/storageHelp.ts": [
-    "test/storageReads.test.ts",
-    "test/storageReadsCli.test.ts",
   ],
   "src/lib/storageMetadata.ts": [
     "test/storageMetadata.test.ts",
@@ -353,7 +327,17 @@ const BENCHMARK_TESTS: readonly string[] = [
 
 const DOCS_ONLY_SET = new Set<string>(DOCS_ONLY_EXACT);
 const FULL_SUITE_SET = new Set<string>(FULL_SUITE_EXACT);
-const STATIC_IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["'](\.[^"']+)["']/g;
+const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'](\.[^"']+)["']/g;
+const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
+
+interface ReverseEdge {
+  importer: string;
+  hasDirectImport: boolean;
+  hasDynamicImport: boolean;
+  importedSymbols: Set<string>;
+  reexportedSymbols: Set<string>;
+}
 
 export interface SelectivePlan {
   mode: "none" | "docs-only" | "selective" | "full";
@@ -420,14 +404,54 @@ function resolveRelativeImport(root: string, fromFile: string, specifier: string
   return null;
 }
 
-function buildReverseImportGraph(root: string): Map<string, Set<string>> {
+function parseNamedClause(clause: string, kind: "import" | "export"): string[] {
+  const trimmed = clause.trim();
+  const braceMatch = /\{([\s\S]*)\}/.exec(trimmed);
+  if (!braceMatch) return ["*"];
+  const beforeBrace = trimmed.slice(0, braceMatch.index).trim();
+  if (beforeBrace.length > 0 && beforeBrace !== "type") return ["*"];
+  const body = braceMatch[1]!;
+  const names: string[] = [];
+  for (const rawPart of body.split(",")) {
+    const part = rawPart.trim().replace(/^type\s+/, "");
+    if (part.length === 0) continue;
+    const asParts = part.split(/\s+as\s+/);
+    const symbol = kind === "export"
+      ? (asParts[1] ?? asParts[0])!.trim()
+      : asParts[0]!.trim();
+    if (symbol.length > 0) names.push(symbol);
+  }
+  return names.length > 0 ? names : ["*"];
+}
+
+function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target: string, importer: string): ReverseEdge {
+  let byImporter = reverse.get(target);
+  if (!byImporter) {
+    byImporter = new Map<string, ReverseEdge>();
+    reverse.set(target, byImporter);
+  }
+  let edge = byImporter.get(importer);
+  if (!edge) {
+    edge = {
+      importer,
+      hasDirectImport: false,
+      hasDynamicImport: false,
+      importedSymbols: new Set<string>(),
+      reexportedSymbols: new Set<string>(),
+    };
+    byImporter.set(importer, edge);
+  }
+  return edge;
+}
+
+function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseEdge>> {
   const files = [
     ...walkSourceFiles(root, "src"),
     ...walkSourceFiles(root, "scripts"),
     ...walkSourceFiles(root, "benchmark"),
     ...walkSourceFiles(root, "test"),
   ];
-  const reverse = new Map<string, Set<string>>();
+  const reverse = new Map<string, Map<string, ReverseEdge>>();
   for (const file of files) {
     let text: string;
     try {
@@ -436,56 +460,133 @@ function buildReverseImportGraph(root: string): Map<string, Set<string>> {
       continue;
     }
     for (const match of text.matchAll(STATIC_IMPORT_RE)) {
+      const kind = match[1] as "import" | "export";
+      const clause = match[2] ?? "";
+      const specifier = match[3];
+      if (!specifier) continue;
+      const target = resolveRelativeImport(root, file, specifier);
+      if (!target) continue;
+      const edge = getOrCreateEdge(reverse, target, file);
+      const symbols = parseNamedClause(clause, kind);
+      if (kind === "import") {
+        edge.hasDirectImport = true;
+        for (const symbol of symbols) edge.importedSymbols.add(symbol);
+      } else {
+        for (const symbol of symbols) edge.reexportedSymbols.add(symbol);
+      }
+    }
+    for (const match of text.matchAll(SIDE_EFFECT_IMPORT_RE)) {
       const specifier = match[1];
       if (!specifier) continue;
       const target = resolveRelativeImport(root, file, specifier);
       if (!target) continue;
-      let importers = reverse.get(target);
-      if (!importers) {
-        importers = new Set<string>();
-        reverse.set(target, importers);
-      }
-      importers.add(file);
+      const edge = getOrCreateEdge(reverse, target, file);
+      edge.hasDirectImport = true;
+      edge.importedSymbols.add("*");
+    }
+    for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
+      const specifier = match[1];
+      if (!specifier) continue;
+      const target = resolveRelativeImport(root, file, specifier);
+      if (!target) continue;
+      const edge = getOrCreateEdge(reverse, target, file);
+      edge.hasDynamicImport = true;
+      edge.importedSymbols.add("*");
     }
   }
   return reverse;
 }
 
-function collectAffectedTests(filePath: string, root: string, reverseGraph: Map<string, Set<string>>): string[] {
+function edgeMatchesSymbols(edge: ReverseEdge, wantedSymbols: Set<string>): boolean {
+  if (edge.hasDynamicImport) return true;
+  for (const symbol of edge.importedSymbols) {
+    if (symbol === "*" || wantedSymbols.has(symbol)) return true;
+  }
+  for (const symbol of edge.reexportedSymbols) {
+    if (symbol === "*" || wantedSymbols.has(symbol)) return true;
+  }
+  return false;
+}
+
+function collectAffectedTests(
+  filePath: string,
+  root: string,
+  reverseGraph: Map<string, Map<string, ReverseEdge>>,
+): { tests: string[]; fallbackReason: string | null } {
   const selected = new Set<string>();
-  const mapped = LEAF_TEST_MAP[filePath];
-  if (mapped) {
-    for (const testFile of mapped) {
-      if (existsSync(join(root, testFile))) selected.add(testFile);
-    }
-  }
-  if (filePath.startsWith(BENCHMARK_PREFIX)) {
-    for (const testFile of BENCHMARK_TESTS) {
-      if (existsSync(join(root, testFile))) selected.add(testFile);
-    }
-  }
-  if (isTestFile(filePath)) {
-    if (existsSync(join(root, filePath))) selected.add(filePath);
-    return [...selected].sort();
-  }
-  const visited = new Set<string>([filePath]);
-  const queue: string[] = [filePath];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    const importers = reverseGraph.get(current);
-    if (!importers) continue;
-    for (const importer of importers) {
-      if (visited.has(importer)) continue;
-      if (GRAPH_HUB_STOP_FILES.has(importer)) continue;
-      visited.add(importer);
-      if (isTestFile(importer)) {
-        selected.add(importer);
-      } else {
-        queue.push(importer);
+  const addMappedTests = (pathKey: string): void => {
+    const mapped = LEAF_TEST_MAP[pathKey];
+    if (mapped) {
+      for (const testFile of mapped) {
+        if (existsSync(join(root, testFile))) selected.add(testFile);
       }
     }
+    if (pathKey.startsWith(BENCHMARK_PREFIX)) {
+      for (const testFile of BENCHMARK_TESTS) {
+        if (existsSync(join(root, testFile))) selected.add(testFile);
+      }
+    }
+  };
+
+  addMappedTests(filePath);
+  if (isTestFile(filePath)) {
+    if (existsSync(join(root, filePath))) selected.add(filePath);
+    return { tests: [...selected].sort(), fallbackReason: null };
   }
-  return [...selected].sort();
+
+  interface QueueItem {
+    file: string;
+    filterSymbols: Set<string> | null;
+  }
+
+  const visited = new Set<string>([`${filePath}:*`]);
+  const queue: QueueItem[] = [{ file: filePath, filterSymbols: null }];
+
+  while (queue.length > 0) {
+    const { file: current, filterSymbols } = queue.shift()!;
+    const edges = reverseGraph.get(current);
+    if (!edges) continue;
+    for (const edge of edges.values()) {
+      if (filterSymbols !== null && !edgeMatchesSymbols(edge, filterSymbols)) continue;
+      const importer = edge.importer;
+      if (isTestFile(importer)) {
+        selected.add(importer);
+        continue;
+      }
+      if (CLI_ENTRYPOINTS.has(importer)) {
+        continue;
+      }
+      const isPureNamedReexport =
+        !edge.hasDirectImport &&
+        !edge.hasDynamicImport &&
+        edge.reexportedSymbols.size > 0 &&
+        !edge.reexportedSymbols.has("*");
+      const isRegistryDynamicLoader =
+        importer === REGISTRY_FILE &&
+        !edge.hasDirectImport &&
+        edge.reexportedSymbols.size === 0 &&
+        edge.hasDynamicImport;
+
+      let nextFilter: Set<string> | null = null;
+      if (isPureNamedReexport) {
+        nextFilter = edge.reexportedSymbols;
+      } else if (isRegistryDynamicLoader) {
+        nextFilter = REGISTRY_LOADER_SYMBOLS;
+      } else if (FULL_SUITE_SET.has(importer)) {
+        return {
+          tests: [],
+          fallbackReason: `${filePath} (imported by core file ${importer})`,
+        };
+      }
+
+      addMappedTests(importer);
+      const visitKey = `${importer}:${nextFilter === null ? "*" : [...nextFilter].sort().join(",")}`;
+      if (visited.has(visitKey)) continue;
+      visited.add(visitKey);
+      queue.push({ file: importer, filterSymbols: nextFilter });
+    }
+  }
+  return { tests: [...selected].sort(), fallbackReason: null };
 }
 
 export function planSelectiveRun(changedFiles: readonly string[], root = ROOT): SelectivePlan {
@@ -528,8 +629,10 @@ export function planSelectiveRun(changedFiles: readonly string[], root = ROOT): 
     if (isTestFile(file) && !existsSync(join(root, file))) {
       continue;
     }
-    const tests = collectAffectedTests(file, root, reverseGraph);
-    if (tests.length === 0) {
+    const { tests, fallbackReason } = collectAffectedTests(file, root, reverseGraph);
+    if (fallbackReason !== null) {
+      unmappedReasons.push(fallbackReason);
+    } else if (tests.length === 0) {
       unmappedReasons.push(`${file} (no mapped or importing tests found)`);
     } else {
       for (const testFile of tests) selectedTests.add(testFile);
@@ -566,7 +669,7 @@ export function getChangedFiles(baseRef: string, root = ROOT): { files: string[]
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
-    const diffOut = execFileSync("git", ["diff", "--name-only", "-z", mergeBase], {
+    const diffOut = execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", mergeBase], {
       cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],

@@ -14,10 +14,11 @@ pnpm build
 pnpm typecheck
 pnpm lint
 pnpm test:selective
-pnpm test
 pnpm skill:check
 node dist/bin/az-axi.js --help
 ```
+
+`pnpm test:selective` is the routine validation command: it builds, typechecks, and runs only the tests affected by the diff against `origin/main`, skipping tests on docs-only diffs and falling back to the full suite for shared or config files. Run `pnpm test` when you want to execute the full suite explicitly.
 
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
 The local validation gate does not require GitHub test CI (`no_ci: true`).
