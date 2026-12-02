@@ -110,6 +110,13 @@ describe("selective test planner", () => {
     expect(acrPlan.tests).toContain("test/acrReadsCli.test.ts");
     expect(acrPlan.tests).toContain("test/acrMetadata.test.ts");
     expect(acrPlan.tests).not.toContain("test/monitorReadsCli.test.ts");
+
+    const doctorPlan = planSelectiveRun(["src/commands/doctor.ts"], ROOT);
+    expect(doctorPlan.mode).toBe("selective");
+    expect(doctorPlan.tests).toContain("test/doctor.test.ts");
+    expect(doctorPlan.tests).toContain("test/writeStatusCli.test.ts");
+    expect(doctorPlan.tests).toContain("test/routerCli.test.ts");
+    expect(doctorPlan.tests).not.toContain("test/acrReadsCli.test.ts");
   });
 
   it("follows quoted and template-literal dynamic imports for mixed consumers without manual map entries", () => {
@@ -204,10 +211,15 @@ describe("selective test planner", () => {
     }
   });
 
-  it("runs skill tests when SKILL.md changes", () => {
+  it("runs all SKILL.md consumer tests when SKILL.md changes", () => {
     const plan = planSelectiveRun(["skills/az-axi/SKILL.md"], ROOT);
     expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/skill.test.ts"]);
+    expect(plan.tests).toEqual([
+      "test/agentGuideCli.test.ts",
+      "test/benchmarkHarness.test.ts",
+      "test/registry.test.ts",
+      "test/skill.test.ts",
+    ]);
   });
 
   it("runs only the changed test file when a single test changes", () => {

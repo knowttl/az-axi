@@ -106,6 +106,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/workspaceAccountCli.test.ts",
     "test/workspaceAccountDiscovery.test.ts",
     "test/discoveryCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/acr.ts": [
     "test/acrMetadata.test.ts",
@@ -115,6 +116,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/activity.ts": [
     "test/activityList.test.ts",
     "test/monitorReadsCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/api.ts": [
     "test/apiCommand.test.ts",
@@ -122,6 +125,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/apiWritesCli.test.ts",
     "test/apiBodyInput.test.ts",
     "test/apiBudget.test.ts",
+    "test/routerCli.test.ts",
   ],
   "src/commands/auth.ts": [
     "test/auth.test.ts",
@@ -140,6 +144,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/configInit.test.ts",
     "test/credentialMigration.test.ts",
     "test/writeStatusCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/packagedCli.test.ts",
   ],
   "src/commands/defender.ts": [
     "test/defenderAlerts.test.ts",
@@ -147,6 +153,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/defenderAlertUpdate.test.ts",
     "test/roleDefenderReads.test.ts",
     "test/roleDefenderReadsCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/denyAssignment.ts": [
     "test/governanceReads.test.ts",
@@ -159,9 +167,11 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/doctor.ts": [
     "test/doctor.test.ts",
     "test/writeStatusCli.test.ts",
+    "test/routerCli.test.ts",
   ],
   "src/commands/exposure.ts": [
     "test/exposure.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/group.ts": [
     "test/groupDiscovery.test.ts",
@@ -171,6 +181,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/home.test.ts",
     "test/writeStatusCli.test.ts",
     "test/cli.test.ts",
+    "test/packagedCli.test.ts",
   ],
   "src/commands/keyvault.ts": [
     "test/keyvaultMetadata.test.ts",
@@ -184,6 +195,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/logsQuery.test.ts",
     "test/kqlValidation.test.ts",
     "test/monitorReadsCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/monitor.ts": [
     "test/monitorReadsCli.test.ts",
@@ -201,19 +214,26 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/policy.ts": [
     "test/governanceReads.test.ts",
     "test/governanceReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/rbac.ts": [
     "test/rbacList.test.ts",
     "test/roleDefenderReadsCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/resource.ts": [
     "test/resourceDiscovery.test.ts",
     "test/resourcePaging.test.ts",
     "test/discoveryCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/rg.ts": [
     "test/rgQuery.test.ts",
     "test/kqlValidation.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/role.ts": [
     "test/roleDefenderReads.test.ts",
@@ -225,6 +245,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/defenderAlertUpdate.test.ts",
     "test/roleDefenderReads.test.ts",
     "test/roleDefenderReadsCli.test.ts",
+    "test/routerCli.test.ts",
   ],
   "src/commands/sentinel.ts": [
     "test/sentinelIncidents.test.ts",
@@ -234,10 +255,12 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/sentinelIncidentUpdate.test.ts",
     "test/sentinelRulesConnectors.test.ts",
     "test/sentinelRulesConnectorsCli.test.ts",
+    "test/agentGuideCli.test.ts",
   ],
   "src/commands/setup.ts": [
     "test/setupHooks.test.ts",
     "test/claudeGuardSetup.test.ts",
+    "test/hookTarget.test.ts",
   ],
   "src/commands/storage.ts": [
     "test/storageMetadata.test.ts",
@@ -248,6 +271,10 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/subList.test.ts",
     "test/discoveryCli.test.ts",
     "test/workspaceAccountCli.test.ts",
+    "test/routerCli.test.ts",
+    "test/agentGuideCli.test.ts",
+    "test/packagedCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/tag.ts": [
     "test/tagUpdate.test.ts",
@@ -291,6 +318,9 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   ],
   "skills/az-axi/SKILL.md": [
     "test/skill.test.ts",
+    "test/agentGuideCli.test.ts",
+    "test/registry.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "scripts/live-smoke.ts": [
     "test/liveSmoke.test.ts",

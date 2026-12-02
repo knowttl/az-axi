@@ -25,6 +25,8 @@ jobs:
             node: "22"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -44,7 +46,19 @@ jobs:
         run: pnpm run build
 
       - name: Test
-        run: pnpm test
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            pnpm run test:selective -- --base "origin/$BASE_REF"
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            pnpm run test:selective -- --base "$BEFORE_SHA"
+          else
+            pnpm run test:selective
+          fi
 
       - name: Smoke test
         shell: bash
