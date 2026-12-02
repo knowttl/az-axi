@@ -119,6 +119,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/monitorReadsCli.test.ts",
     "test/routerCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/api.ts": [
     "test/apiCommand.test.ts",
@@ -159,14 +160,17 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/roleDefenderReadsCli.test.ts",
     "test/routerCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/denyAssignment.ts": [
     "test/governanceReads.test.ts",
     "test/governanceReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/disk.ts": [
     "test/computeReads.test.ts",
     "test/computeReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/doctor.ts": [
     "test/doctor.test.ts",
@@ -177,10 +181,12 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/exposure.ts": [
     "test/exposure.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/group.ts": [
     "test/groupDiscovery.test.ts",
     "test/discoveryCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/home.ts": [
     "test/home.test.ts",
@@ -195,6 +201,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/lock.ts": [
     "test/governanceReads.test.ts",
     "test/governanceReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/logs.ts": [
     "test/logsQuery.test.ts",
@@ -202,18 +209,19 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/monitorReadsCli.test.ts",
     "test/routerCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/monitor.ts": [
     "test/monitorReadsCli.test.ts",
     "test/workspaceAccountCli.test.ts",
     "test/workspaceAccountDiscovery.test.ts",
-    "test/routerCli.test.ts",
     "test/benchmarkHarness.test.ts",
   ],
   "src/commands/network.ts": [
     "test/networkReads.test.ts",
     "test/networkReadsCli.test.ts",
     "test/nsgRuleCreate.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/op.ts": [
     "test/opStatus.test.ts",
@@ -228,12 +236,14 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/roleDefenderReadsCli.test.ts",
     "test/routerCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/resource.ts": [
     "test/resourceDiscovery.test.ts",
     "test/resourcePaging.test.ts",
     "test/discoveryCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/rg.ts": [
     "test/rgQuery.test.ts",
@@ -246,7 +256,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/role.ts": [
     "test/roleDefenderReads.test.ts",
     "test/roleDefenderReadsCli.test.ts",
-    "test/routerCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/security.ts": [
     "test/defenderAlerts.test.ts",
@@ -255,6 +265,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/roleDefenderReads.test.ts",
     "test/roleDefenderReadsCli.test.ts",
     "test/routerCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/sentinel.ts": [
     "test/sentinelIncidents.test.ts",
@@ -265,6 +276,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/sentinelRulesConnectors.test.ts",
     "test/sentinelRulesConnectorsCli.test.ts",
     "test/agentGuideCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/setup.ts": [
     "test/setupHooks.test.ts",
@@ -293,10 +305,12 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/vm.ts": [
     "test/computeReads.test.ts",
     "test/computeReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/vmss.ts": [
     "test/computeReads.test.ts",
     "test/computeReadsCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/lib/azReadCatalogue.ts": [
     "test/azPassthrough.test.ts",
@@ -358,6 +372,9 @@ const BENCHMARK_TESTS: readonly string[] = [
 const DOCS_ONLY_SET = new Set<string>(DOCS_ONLY_EXACT);
 const FULL_SUITE_SET = new Set<string>(FULL_SUITE_EXACT);
 const INVENTORY_TEST_FILE = "test/testSelective.test.ts";
+const IDENTIFIER_GUARD_TEST = "test/identifiers.test.ts";
+const VITEST_TEST_FILE_RE = /^test\/(?:.+\/)?[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/;
+const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?)$/;
 const MAPPED_PATHS = new Set<string>([
   ...Object.keys(LEAF_TEST_MAP),
   ...Object.values(LEAF_TEST_MAP).flat(),
@@ -366,6 +383,7 @@ const MAPPED_PATHS = new Set<string>([
 const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'](\.[^"']+)["']/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)'|`(\.(?:[^`$\\\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
+const REQUIRE_IMPORT_RE = /\brequire\s*\(\s*(?:"(\.[^"\r\n]+)"|'(\.[^'\r\n]+)')\s*\)/g;
 
 interface ReverseEdge {
   importer: string;
@@ -393,7 +411,8 @@ export function isDocsOnlyFile(filePath: string): boolean {
 
 export function isTestFile(filePath: string): boolean {
   const normalized = normalizePath(filePath);
-  return normalized.startsWith("test/") && normalized.endsWith(".test.ts");
+  if (FULL_SUITE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return false;
+  return VITEST_TEST_FILE_RE.test(normalized);
 }
 
 export function fullSuiteFallbackReason(filePath: string): string | null {
@@ -404,7 +423,7 @@ export function fullSuiteFallbackReason(filePath: string): string | null {
   if (FULL_SUITE_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
     return `${normalized} (shared fixture, snapshot, or workflow)`;
   }
-  if (normalized.startsWith("test/") && !normalized.endsWith(".test.ts")) {
+  if (normalized.startsWith("test/") && !isTestFile(normalized)) {
     return `${normalized} (shared test helper or fixture)`;
   }
   return null;
@@ -419,7 +438,7 @@ function walkSourceFiles(root: string, relDir: string): string[] {
     if (entry.isDirectory()) {
       if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "fixtures") continue;
       results.push(...walkSourceFiles(root, relPath));
-    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".mjs")) {
+    } else if (SOURCE_FILE_RE.test(entry.name)) {
       results.push(relPath);
     }
   }
@@ -429,10 +448,14 @@ function walkSourceFiles(root: string, relDir: string): string[] {
 function resolveRelativeImport(root: string, fromFile: string, specifier: string): string | null {
   const raw = posix.normalize(posix.join(posix.dirname(fromFile), specifier));
   const candidates = raw.endsWith(".js")
-    ? [raw.slice(0, -3) + ".ts", raw.slice(0, -3) + ".mjs", raw]
-    : raw.endsWith(".ts") || raw.endsWith(".mjs")
-      ? [raw]
-      : [raw + ".ts", raw + ".mjs", raw + "/index.ts"];
+    ? [raw.slice(0, -3) + ".ts", raw.slice(0, -3) + ".tsx", raw.slice(0, -3) + ".mjs", raw]
+    : raw.endsWith(".mjs")
+      ? [raw.slice(0, -4) + ".mts", raw]
+      : raw.endsWith(".cjs")
+        ? [raw.slice(0, -4) + ".cts", raw]
+        : SOURCE_FILE_RE.test(raw)
+          ? [raw]
+          : [raw + ".ts", raw + ".tsx", raw + ".mts", raw + ".js", raw + ".mjs", raw + ".cjs", raw + "/index.ts", raw + "/index.js"];
   for (const candidate of candidates) {
     if (existsSync(join(root, candidate))) return candidate;
   }
@@ -517,6 +540,15 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       if (!target) continue;
       const edge = getOrCreateEdge(reverse, target, file);
       edge.hasDynamicImport = true;
+      edge.importedSymbols.add("*");
+    }
+    for (const match of text.matchAll(REQUIRE_IMPORT_RE)) {
+      const specifier = match[1] ?? match[2];
+      if (!specifier) continue;
+      const target = resolveRelativeImport(root, file, specifier);
+      if (!target) continue;
+      const edge = getOrCreateEdge(reverse, target, file);
+      edge.hasStaticEdge = true;
       edge.importedSymbols.add("*");
     }
   }
@@ -612,10 +644,11 @@ export function planSelectiveRun(changedFiles: readonly string[], root = ROOT): 
     };
   }
   if (normalized.every(isDocsOnlyFile)) {
+    const guardTests = existsSync(join(root, IDENTIFIER_GUARD_TEST)) ? [IDENTIFIER_GUARD_TEST] : [];
     return {
       mode: "docs-only",
       changedFiles: normalized,
-      tests: [],
+      tests: guardTests,
       reasons: [`docs-only diff (${normalized.length} ${normalized.length === 1 ? "file" : "files"})`],
     };
   }
@@ -668,6 +701,9 @@ export function planSelectiveRun(changedFiles: readonly string[], root = ROOT): 
       tests: [],
       reasons: ["only deleted test files in diff"],
     };
+  }
+  if (existsSync(join(root, IDENTIFIER_GUARD_TEST))) {
+    selectedTests.add(IDENTIFIER_GUARD_TEST);
   }
   return {
     mode: "selective",
@@ -753,7 +789,15 @@ function main(): void {
   }
 
   if (plan.mode === "docs-only") {
-    process.stdout.write(`test:selective: ${plan.reasons.join("; ")}; skipping build, typecheck, and tests.\n`);
+    if (plan.tests.length === 0) {
+      process.stdout.write(`test:selective: ${plan.reasons.join("; ")}; skipping build, typecheck, and tests.\n`);
+      return;
+    }
+    process.stdout.write(`test:selective: ${plan.reasons.join("; ")}; skipping build and typecheck, running ${plan.tests.join(", ")}.\n`);
+    if (dryRun) return;
+    const vitestScript = join(ROOT, "node_modules/vitest/vitest.mjs");
+    const status = runCommand(process.execPath, ["scripts/isolated-run.mjs", process.execPath, vitestScript, "run", ...plan.tests], ROOT);
+    if (status !== 0) process.exit(status);
     return;
   }
 

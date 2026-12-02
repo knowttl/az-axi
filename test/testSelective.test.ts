@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { scenarios } from "../benchmark/scenarios.ts";
+import { COMMAND_LEAVES } from "../src/lib/registry.js";
 import {
   FULL_SUITE_EXACT,
   LEAF_TEST_MAP,
@@ -30,10 +32,10 @@ describe("selective test planner", () => {
     expect(plan.tests).toEqual([]);
   });
 
-  it("skips tests on docs-only diffs", () => {
+  it("runs only the identifier guard on docs-only diffs", () => {
     const plan = planSelectiveRun(["README.md", "docs/safety.md", "CONTRIBUTING.md"], ROOT);
     expect(plan.mode).toBe("docs-only");
-    expect(plan.tests).toEqual([]);
+    expect(plan.tests).toEqual(["test/identifiers.test.ts"]);
     expect(plan.reasons[0]).toContain("docs-only");
   });
 
@@ -131,12 +133,81 @@ describe("selective test planner", () => {
 
     const monitorPlan = planSelectiveRun(["src/commands/monitor.ts"], ROOT);
     expect(monitorPlan.mode).toBe("selective");
-    expect(monitorPlan.tests).toContain("test/routerCli.test.ts");
     expect(monitorPlan.tests).toContain("test/benchmarkHarness.test.ts");
+    expect(monitorPlan.tests).not.toContain("test/routerCli.test.ts");
 
     const rolePlan = planSelectiveRun(["src/commands/role.ts"], ROOT);
     expect(rolePlan.mode).toBe("selective");
-    expect(rolePlan.tests).toContain("test/routerCli.test.ts");
+    expect(rolePlan.tests).toContain("test/benchmarkHarness.test.ts");
+    expect(rolePlan.tests).not.toContain("test/routerCli.test.ts");
+
+    for (const routerHandler of ["src/commands/rbac.ts", "src/commands/activity.ts", "src/commands/logs.ts"]) {
+      const plan = planSelectiveRun([routerHandler], ROOT);
+      expect(plan.mode).toBe("selective");
+      expect(plan.tests).toContain("test/routerCli.test.ts");
+    }
+
+    const sentinelPlan = planSelectiveRun(["src/commands/sentinel.ts"], ROOT);
+    expect(sentinelPlan.mode).toBe("selective");
+    expect(sentinelPlan.tests).toContain("test/benchmarkHarness.test.ts");
+    expect(sentinelPlan.tests).toContain("test/identifiers.test.ts");
+  });
+
+  it("selects benchmarkHarness.test.ts for every handler replayed by benchmark scenarios", () => {
+    const handlerFileByCommand: Record<string, string> = {
+      "deny-assignment": "src/commands/denyAssignment.ts",
+    };
+    const replayedHandlers = new Set<string>();
+    for (const scenario of scenarios) {
+      const leaf = COMMAND_LEAVES.find((candidate) => {
+        const paths = [candidate.path, ...("aliases" in candidate ? candidate.aliases : [])];
+        return paths.some((path) => {
+          const tokens = path.split(" ");
+          return tokens.every((token, index) => scenario.argv[index] === token);
+        });
+      });
+      expect(leaf, `scenario ${scenario.name} must resolve to a command leaf`).toBeDefined();
+      const handlerPath = "handlerPath" in leaf! ? leaf!.handlerPath : leaf!.path;
+      const command = handlerPath.split(" ")[0]!;
+      replayedHandlers.add(handlerFileByCommand[command] ?? `src/commands/${command}.ts`);
+    }
+    for (const handlerFile of replayedHandlers) {
+      const plan = planSelectiveRun([handlerFile], ROOT);
+      expect(plan.mode, `${handlerFile} must resolve selectively`).toBe("selective");
+      expect(plan.tests, `${handlerFile} must select test/benchmarkHarness.test.ts`).toContain("test/benchmarkHarness.test.ts");
+    }
+  });
+
+  it("discovers Vitest .spec and JavaScript test suites importing a changed leaf", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-vitest-patterns-"));
+    try {
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
+      writeFileSync(join(dir, "test/freshLeaf.test.ts"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const a = value;\n");
+      writeFileSync(join(dir, "test/freshLeaf.spec.ts"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const b = value;\n");
+      writeFileSync(join(dir, "test/freshLeaf.spec.js"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const c = value;\n");
+      writeFileSync(join(dir, "test/freshLeaf.test.mjs"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const d = value;\n");
+
+      const leafPlan = planSelectiveRun(["src/lib/freshLeaf.ts"], dir);
+      expect(leafPlan.mode).toBe("selective");
+      expect(leafPlan.tests).toEqual([
+        "test/freshLeaf.spec.js",
+        "test/freshLeaf.spec.ts",
+        "test/freshLeaf.test.mjs",
+        "test/freshLeaf.test.ts",
+      ]);
+
+      const specPlan = planSelectiveRun(["test/freshLeaf.spec.ts"], dir);
+      expect(specPlan.mode).toBe("selective");
+      expect(specPlan.tests).toEqual(["test/freshLeaf.spec.ts"]);
+
+      const jsSpecPlan = planSelectiveRun(["test/freshLeaf.spec.js"], dir);
+      expect(jsSpecPlan.mode).toBe("selective");
+      expect(jsSpecPlan.tests).toEqual(["test/freshLeaf.spec.js"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("follows quoted and template-literal dynamic imports for mixed consumers without manual map entries", () => {
@@ -231,21 +302,28 @@ describe("selective test planner", () => {
     }
   });
 
-  it("runs all SKILL.md consumer tests when SKILL.md changes", () => {
+  it("runs all SKILL.md consumer tests and the identifier guard when SKILL.md changes", () => {
     const plan = planSelectiveRun(["skills/az-axi/SKILL.md"], ROOT);
     expect(plan.mode).toBe("selective");
     expect(plan.tests).toEqual([
       "test/agentGuideCli.test.ts",
       "test/benchmarkHarness.test.ts",
+      "test/identifiers.test.ts",
       "test/registry.test.ts",
       "test/skill.test.ts",
     ]);
   });
 
-  it("runs only the changed test file when a single test changes", () => {
+  it("runs the changed test file and the identifier guard when a single test changes", () => {
     const plan = planSelectiveRun(["test/time.test.ts"], ROOT);
     expect(plan.mode).toBe("selective");
-    expect(plan.tests).toEqual(["test/time.test.ts"]);
+    expect(plan.tests).toEqual(["test/identifiers.test.ts", "test/time.test.ts"]);
+  });
+
+  it("includes the identifier guard on leaf library changes", () => {
+    const plan = planSelectiveRun(["src/lib/kusto.ts"], ROOT);
+    expect(plan.mode).toBe("selective");
+    expect(plan.tests).toContain("test/identifiers.test.ts");
   });
 
   it("ignores docs files when mixed with a leaf source file", () => {
