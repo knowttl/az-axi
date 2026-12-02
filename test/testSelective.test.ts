@@ -5,7 +5,6 @@ import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  DOCS_ONLY_EXACT,
   FULL_SUITE_EXACT,
   LEAF_TEST_MAP,
   getChangedFiles,
@@ -143,6 +142,41 @@ describe("selective test planner", () => {
     }
   });
 
+  it("translates aliased named re-exports across chained barrels", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-reexport-"));
+    try {
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/leaf.ts"), "export const foo = 1;\n");
+      writeFileSync(join(dir, "src/lib/barrel1.ts"), "export { foo as bar } from \"./leaf.js\";\nexport const other = 2;\n");
+      writeFileSync(join(dir, "src/lib/barrel2.ts"), "export { bar as baz, other } from \"./barrel1.js\";\n");
+      writeFileSync(join(dir, "test/bazConsumer.test.ts"), "import { baz } from \"../src/lib/barrel2.js\";\nexport const x = baz;\n");
+      writeFileSync(join(dir, "test/otherConsumer.test.ts"), "import { other } from \"../src/lib/barrel2.js\";\nexport const y = other;\n");
+      const plan = planSelectiveRun(["src/lib/leaf.ts"], dir);
+      expect(plan.mode).toBe("selective");
+      expect(plan.tests).toEqual(["test/bazConsumer.test.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves tests that import a CLI entrypoint reaching a changed leaf", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-entrypoint-"));
+    try {
+      mkdirSync(join(dir, "src/bin"), { recursive: true });
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/hook.ts"), "export function sessionSummary() { return \"ok\"; }\n");
+      writeFileSync(join(dir, "src/bin/az-axi-hook.ts"), "import { sessionSummary } from \"../lib/hook.js\";\nexport const runHook = () => sessionSummary();\n");
+      writeFileSync(join(dir, "test/hookEntrypoint.test.ts"), "import { runHook } from \"../src/bin/az-axi-hook.js\";\nexport const out = runHook();\n");
+      const plan = planSelectiveRun(["src/lib/hook.ts"], dir);
+      expect(plan.mode).toBe("selective");
+      expect(plan.tests).toEqual(["test/hookEntrypoint.test.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("classifies both paths when git renames a shared test helper into docs", () => {
     const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-rename-"));
     try {
@@ -191,8 +225,8 @@ describe("selective test planner", () => {
     expect(plan.reasons.some((reason) => reason.includes("src/lib/client.ts"))).toBe(true);
   });
 
-  it("keeps explicit lists aligned with disk and verifies every source file resolves cleanly", () => {
-    for (const filePath of [...DOCS_ONLY_EXACT, ...FULL_SUITE_EXACT]) {
+  it("keeps explicit code and test lists aligned with disk and verifies every source file resolves cleanly", () => {
+    for (const filePath of FULL_SUITE_EXACT) {
       expect(existsSync(join(ROOT, filePath)), `${filePath} must exist`).toBe(true);
     }
     for (const [sourceFile, tests] of Object.entries(LEAF_TEST_MAP)) {

@@ -331,12 +331,18 @@ const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 
+interface ReexportBinding {
+  sourceName: string;
+  exportedName: string;
+}
+
 interface ReverseEdge {
   importer: string;
   hasDirectImport: boolean;
   hasDynamicImport: boolean;
   importedSymbols: Set<string>;
-  reexportedSymbols: Set<string>;
+  reexportedBindings: ReexportBinding[];
+  hasWildcardReexport: boolean;
 }
 
 export interface SelectivePlan {
@@ -404,7 +410,7 @@ function resolveRelativeImport(root: string, fromFile: string, specifier: string
   return null;
 }
 
-function parseNamedClause(clause: string, kind: "import" | "export"): string[] {
+function parseImportSymbols(clause: string): string[] {
   const trimmed = clause.trim();
   const braceMatch = /\{([\s\S]*)\}/.exec(trimmed);
   if (!braceMatch) return ["*"];
@@ -416,12 +422,31 @@ function parseNamedClause(clause: string, kind: "import" | "export"): string[] {
     const part = rawPart.trim().replace(/^type\s+/, "");
     if (part.length === 0) continue;
     const asParts = part.split(/\s+as\s+/);
-    const symbol = kind === "export"
-      ? (asParts[1] ?? asParts[0])!.trim()
-      : asParts[0]!.trim();
+    const symbol = asParts[0]!.trim();
     if (symbol.length > 0) names.push(symbol);
   }
   return names.length > 0 ? names : ["*"];
+}
+
+function parseReexportBindings(clause: string): { bindings: ReexportBinding[]; wildcard: boolean } {
+  const trimmed = clause.trim();
+  const braceMatch = /\{([\s\S]*)\}/.exec(trimmed);
+  if (!braceMatch) return { bindings: [], wildcard: true };
+  const beforeBrace = trimmed.slice(0, braceMatch.index).trim();
+  if (beforeBrace.length > 0 && beforeBrace !== "type") return { bindings: [], wildcard: true };
+  const body = braceMatch[1]!;
+  const bindings: ReexportBinding[] = [];
+  for (const rawPart of body.split(",")) {
+    const part = rawPart.trim().replace(/^type\s+/, "");
+    if (part.length === 0) continue;
+    const asParts = part.split(/\s+as\s+/);
+    const sourceName = asParts[0]!.trim();
+    const exportedName = (asParts[1] ?? asParts[0])!.trim();
+    if (sourceName.length > 0 && exportedName.length > 0) {
+      bindings.push({ sourceName, exportedName });
+    }
+  }
+  return bindings.length > 0 ? { bindings, wildcard: false } : { bindings: [], wildcard: true };
 }
 
 function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target: string, importer: string): ReverseEdge {
@@ -437,7 +462,8 @@ function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target:
       hasDirectImport: false,
       hasDynamicImport: false,
       importedSymbols: new Set<string>(),
-      reexportedSymbols: new Set<string>(),
+      reexportedBindings: [],
+      hasWildcardReexport: false,
     };
     byImporter.set(importer, edge);
   }
@@ -467,12 +493,13 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       const target = resolveRelativeImport(root, file, specifier);
       if (!target) continue;
       const edge = getOrCreateEdge(reverse, target, file);
-      const symbols = parseNamedClause(clause, kind);
       if (kind === "import") {
         edge.hasDirectImport = true;
-        for (const symbol of symbols) edge.importedSymbols.add(symbol);
+        for (const symbol of parseImportSymbols(clause)) edge.importedSymbols.add(symbol);
       } else {
-        for (const symbol of symbols) edge.reexportedSymbols.add(symbol);
+        const parsed = parseReexportBindings(clause);
+        if (parsed.wildcard) edge.hasWildcardReexport = true;
+        for (const binding of parsed.bindings) edge.reexportedBindings.push(binding);
       }
     }
     for (const match of text.matchAll(SIDE_EFFECT_IMPORT_RE)) {
@@ -498,14 +525,24 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
 }
 
 function edgeMatchesSymbols(edge: ReverseEdge, wantedSymbols: Set<string>): boolean {
-  if (edge.hasDynamicImport) return true;
+  if (edge.hasDynamicImport || edge.hasWildcardReexport) return true;
   for (const symbol of edge.importedSymbols) {
     if (symbol === "*" || wantedSymbols.has(symbol)) return true;
   }
-  for (const symbol of edge.reexportedSymbols) {
-    if (symbol === "*" || wantedSymbols.has(symbol)) return true;
+  for (const binding of edge.reexportedBindings) {
+    if (wantedSymbols.has(binding.sourceName)) return true;
   }
   return false;
+}
+
+function translateReexportFilter(edge: ReverseEdge, filterSymbols: Set<string> | null): Set<string> {
+  const exported = new Set<string>();
+  for (const binding of edge.reexportedBindings) {
+    if (filterSymbols === null || filterSymbols.has(binding.sourceName)) {
+      exported.add(binding.exportedName);
+    }
+  }
+  return exported;
 }
 
 function collectAffectedTests(
@@ -553,26 +590,25 @@ function collectAffectedTests(
         selected.add(importer);
         continue;
       }
-      if (CLI_ENTRYPOINTS.has(importer)) {
-        continue;
-      }
       const isPureNamedReexport =
         !edge.hasDirectImport &&
         !edge.hasDynamicImport &&
-        edge.reexportedSymbols.size > 0 &&
-        !edge.reexportedSymbols.has("*");
+        !edge.hasWildcardReexport &&
+        edge.reexportedBindings.length > 0;
       const isRegistryDynamicLoader =
         importer === REGISTRY_FILE &&
         !edge.hasDirectImport &&
-        edge.reexportedSymbols.size === 0 &&
+        !edge.hasWildcardReexport &&
+        edge.reexportedBindings.length === 0 &&
         edge.hasDynamicImport;
 
       let nextFilter: Set<string> | null = null;
       if (isPureNamedReexport) {
-        nextFilter = edge.reexportedSymbols;
+        nextFilter = translateReexportFilter(edge, filterSymbols);
+        if (nextFilter.size === 0) continue;
       } else if (isRegistryDynamicLoader) {
         nextFilter = REGISTRY_LOADER_SYMBOLS;
-      } else if (FULL_SUITE_SET.has(importer)) {
+      } else if (FULL_SUITE_SET.has(importer) && !CLI_ENTRYPOINTS.has(importer)) {
         return {
           tests: [],
           fallbackReason: `${filePath} (imported by core file ${importer})`,
