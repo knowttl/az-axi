@@ -126,6 +126,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/apiBodyInput.test.ts",
     "test/apiBudget.test.ts",
     "test/routerCli.test.ts",
+    "test/cli.test.ts",
+    "test/toonCompatibility.test.ts",
   ],
   "src/commands/auth.ts": [
     "test/auth.test.ts",
@@ -146,6 +148,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/writeStatusCli.test.ts",
     "test/routerCli.test.ts",
     "test/packagedCli.test.ts",
+    "test/cli.test.ts",
   ],
   "src/commands/defender.ts": [
     "test/defenderAlerts.test.ts",
@@ -168,6 +171,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/doctor.test.ts",
     "test/writeStatusCli.test.ts",
     "test/routerCli.test.ts",
+    "test/cli.test.ts",
   ],
   "src/commands/exposure.ts": [
     "test/exposure.test.ts",
@@ -234,6 +238,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/routerCli.test.ts",
     "test/agentGuideCli.test.ts",
     "test/benchmarkHarness.test.ts",
+    "test/cli.test.ts",
   ],
   "src/commands/role.ts": [
     "test/roleDefenderReads.test.ts",
@@ -275,6 +280,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/agentGuideCli.test.ts",
     "test/packagedCli.test.ts",
     "test/benchmarkHarness.test.ts",
+    "test/cli.test.ts",
+    "test/toonCompatibility.test.ts",
   ],
   "src/commands/tag.ts": [
     "test/tagUpdate.test.ts",
@@ -698,7 +705,6 @@ function runCommand(command: string, args: readonly string[], root = ROOT): numb
   const result = spawnSync(command, args, {
     cwd: root,
     stdio: "inherit",
-    shell: process.platform === "win32",
   });
   if (result.error) throw result.error;
   return result.status ?? 1;
@@ -750,10 +756,10 @@ function main(): void {
   if (plan.mode === "full") {
     process.stdout.write(`test:selective: full-suite fallback triggered by ${plan.reasons.join(", ")}.\n`);
     if (dryRun) return;
-    const tscBin = join(ROOT, "node_modules/.bin/tsc");
+    const tscScript = join(ROOT, "node_modules/typescript/bin/tsc");
     for (const [cmd, args] of [
-      [tscBin, ["-p", "tsconfig.json"]],
-      [tscBin, ["-p", "tsconfig.tooling.json"]],
+      [process.execPath, [tscScript, "-p", "tsconfig.json"]],
+      [process.execPath, [tscScript, "-p", "tsconfig.tooling.json"]],
       [process.execPath, ["scripts/isolated-run.mjs", "node_modules/.bin/vitest", "run"]],
     ] as const) {
       const status = runCommand(cmd, args, ROOT);
@@ -764,10 +770,10 @@ function main(): void {
 
   process.stdout.write(`test:selective: running build, typecheck, and ${plan.tests.length} test ${plan.tests.length === 1 ? "file" : "files"}: ${plan.tests.join(", ")}\n`);
   if (dryRun) return;
-  const tscBin = join(ROOT, "node_modules/.bin/tsc");
+  const tscScript = join(ROOT, "node_modules/typescript/bin/tsc");
   for (const [cmd, args] of [
-    [tscBin, ["-p", "tsconfig.json"]],
-    [tscBin, ["-p", "tsconfig.tooling.json"]],
+    [process.execPath, [tscScript, "-p", "tsconfig.json"]],
+    [process.execPath, [tscScript, "-p", "tsconfig.tooling.json"]],
     [process.execPath, ["scripts/isolated-run.mjs", "node_modules/.bin/vitest", "run", ...plan.tests]],
   ] as const) {
     const status = runCommand(cmd, args, ROOT);

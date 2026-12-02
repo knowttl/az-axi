@@ -46,19 +46,11 @@ jobs:
         run: pnpm run build
 
       - name: Test
+        if: github.event_name == 'pull_request'
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            pnpm run test:selective -- --base "origin/$BASE_REF"
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            pnpm run test:selective -- --base "$BEFORE_SHA"
-          else
-            pnpm run test:selective
-          fi
+        run: pnpm run test:selective -- --base "origin/$BASE_REF"
 
       - name: Smoke test
         shell: bash

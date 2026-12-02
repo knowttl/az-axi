@@ -116,7 +116,18 @@ describe("selective test planner", () => {
     expect(doctorPlan.tests).toContain("test/doctor.test.ts");
     expect(doctorPlan.tests).toContain("test/writeStatusCli.test.ts");
     expect(doctorPlan.tests).toContain("test/routerCli.test.ts");
+    expect(doctorPlan.tests).toContain("test/cli.test.ts");
     expect(doctorPlan.tests).not.toContain("test/acrReadsCli.test.ts");
+
+    const subPlan = planSelectiveRun(["src/commands/sub.ts"], ROOT);
+    expect(subPlan.mode).toBe("selective");
+    expect(subPlan.tests).toContain("test/cli.test.ts");
+    expect(subPlan.tests).toContain("test/toonCompatibility.test.ts");
+
+    const apiPlan = planSelectiveRun(["src/commands/api.ts"], ROOT);
+    expect(apiPlan.mode).toBe("selective");
+    expect(apiPlan.tests).toContain("test/cli.test.ts");
+    expect(apiPlan.tests).toContain("test/toonCompatibility.test.ts");
   });
 
   it("follows quoted and template-literal dynamic imports for mixed consumers without manual map entries", () => {
