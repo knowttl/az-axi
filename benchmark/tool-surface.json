@@ -18,7 +18,7 @@
     "group": 191,
     "resource": 340,
     "tag": 437,
-    "rg": 220,
+    "rg": 239,
     "rbac": 208,
     "activity": 172,
     "defender": 262,
@@ -41,5 +41,5 @@
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 19912
+  "helpTotal": 19931
 }

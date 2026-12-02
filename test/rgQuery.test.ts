@@ -156,6 +156,51 @@ describe("rg query", () => {
     expect(sendMock.mock.calls.at(-1)?.[1].body).toMatchObject({ options: { $top: 1000 } });
   });
 
+  it("keeps ARM resource IDs longer than 200 chars whole without truncation", async () => {
+    const subnetId = `/subscriptions/${SUB_A}/resourcegroups/rg-network-production-westus2-001/providers/microsoft.network/virtualnetworks/vnet-hub-production-westus2-001/subnets/snet-application-workload-tier-production-001`;
+    expect(subnetId.length).toBeGreaterThan(200);
+    sendMock.mockResolvedValue({
+      status: 200,
+      headers: headers(),
+      body: {
+        totalRecords: 1,
+        count: 1,
+        data: [{ id: subnetId, subnetId, note: "z".repeat(250) }],
+      },
+      clientRequestId: "req-1",
+    });
+
+    const rows = (await run(["query", "Resources | project id, subnetId, note", "--fields", "id,subnetId,note"])).rows as Array<Record<string, unknown>>;
+    expect(rows[0]?.["id"]).toBe(subnetId);
+    expect(rows[0]?.["subnetId"]).toBe(subnetId);
+    expect(String(rows[0]?.["note"])).toContain("truncated, 250 chars total");
+  });
+
+  it("keeps all string and JSON cells whole with --no-truncate while honoring --limit and paging", async () => {
+    const big = { a: "x".repeat(300) };
+    const longText = "z".repeat(300);
+    sendMock.mockResolvedValue({
+      status: 200,
+      headers: headers(),
+      body: {
+        totalRecords: 2,
+        count: 1,
+        data: [{ name: "r", props: big, note: longText }],
+        $skipToken: "tok-no-trunc",
+      },
+      clientRequestId: "req-1",
+    });
+
+    const result = await run(["query", "Resources | take 1", "--limit", "1", "--no-truncate"]);
+    const rows = result.rows as Array<Record<string, unknown>>;
+    expect(rows[0]?.["note"]).toBe(longText);
+    expect(rows[0]?.["props"]).toBe(JSON.stringify(big));
+    expect(lastBody()).toMatchObject({ options: { $top: 1 } });
+    expect((result.help as string[])[0]).toContain("--no-truncate");
+    expect((result.help as string[])[0]).toContain("--limit 1");
+    expect((result.help as string[])[0]).toContain("--skip-token tok-no-trunc");
+  });
+
   it("picks fields with --fields and shows the full id on request", async () => {
     const result = await run(["query", "Resources | take 5", "--fields", "name"]);
     expect((result.rows as Array<unknown>)[0]).toEqual({ name: "vm1" });

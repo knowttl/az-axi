@@ -17,6 +17,7 @@ const KNOWN_FLAGS = commandFlags("rg query");
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
 const CELL_TRUNCATE = 200;
+const ARM_RESOURCE_ID = /^\/(?:subscriptions\/[^/\s]+|providers\/[^/\s]+)(?:\/[^/\s]+)+$/i;
 
 interface ResourceGraphResponse {
   totalRecords?: number;
@@ -39,6 +40,7 @@ function nextPageCommand(options: {
   limit?: number;
   fields?: string[];
   full: boolean;
+  noTruncate?: boolean;
   skipToken: string;
 }): string {
   const parts = ["az-axi rg query"];
@@ -57,6 +59,7 @@ function nextPageCommand(options: {
   if (options.limit !== undefined && options.limit !== DEFAULT_LIMIT) parts.push(`--limit ${options.limit}`);
   if (options.fields?.length) parts.push(`--fields ${options.fields.join(",")}`);
   if (options.full) parts.push("--full");
+  else if (options.noTruncate) parts.push("--no-truncate");
   const token = options.skipToken.includes(" ") || /["$`\\]/.test(options.skipToken)
     ? shellDoubleQuoted(options.skipToken)
     : options.skipToken;
@@ -64,14 +67,14 @@ function nextPageCommand(options: {
   return `Run \`${parts.join(" ")}\` for the next page`;
 }
 
-function formatCell(value: unknown, full: boolean): unknown {
+function formatCell(value: unknown, noTruncate: boolean): unknown {
   if (value === null || value === undefined) return value ?? "";
   if (typeof value === "object") {
     const text = JSON.stringify(value);
-    return full ? text : truncate(text, CELL_TRUNCATE).text;
+    return noTruncate ? text : truncate(text, CELL_TRUNCATE).text;
   }
   if (typeof value === "string") {
-    return full ? value : truncate(value, CELL_TRUNCATE).text;
+    return noTruncate || ARM_RESOURCE_ID.test(value) ? value : truncate(value, CELL_TRUNCATE).text;
   }
   return value;
 }
@@ -89,6 +92,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
 
   const profile = profileFromArgs(args);
   const full = flagBool(args, "full");
+  const noTruncateFlag = flagBool(args, "no-truncate");
+  const noTruncate = full || noTruncateFlag;
   const limit = full ? Number.POSITIVE_INFINITY : (flagNumber(args, "limit") ?? DEFAULT_LIMIT);
   if (!(limit > 0)) {
     throw new AxiError("flag --limit must be greater than 0", "VALIDATION_ERROR", ["Example: --limit 20"]);
@@ -200,9 +205,9 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(row)) {
       if (key === "id" && typeof value === "string" && !showFullId) {
-        out[key] = formatCell(shortenResourceId(value, names), full);
+        out[key] = formatCell(shortenResourceId(value, names), noTruncate);
       } else {
-        out[key] = formatCell(value, full);
+        out[key] = formatCell(value, noTruncate);
       }
     }
     return out;
@@ -234,6 +239,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
         limit: full ? undefined : (flagNumber(args, "limit") ?? (skipToken ? undefined : DEFAULT_LIMIT)),
         fields,
         full,
+        noTruncate: noTruncateFlag,
         skipToken: body.$skipToken,
       }),
     );
