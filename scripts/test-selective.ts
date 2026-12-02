@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseAst } from "vite";
@@ -480,7 +480,10 @@ function walkSourceFiles(root: string, relDir: string): string[] {
 }
 
 function resolveRelativeImport(root: string, fromFile: string, specifier: string): string | null {
-  const raw = posix.normalize(posix.join(posix.dirname(fromFile), specifier));
+  const cleaned = specifier.split(/[?#]/, 1)[0]!;
+  if (cleaned.length === 0) return null;
+  const raw = posix.normalize(posix.join(posix.dirname(fromFile), cleaned));
+  if (raw.startsWith("../") || raw === "..") return null;
   const candidates = raw.endsWith(".js")
     ? [raw.slice(0, -3) + ".ts", raw.slice(0, -3) + ".tsx", raw.slice(0, -3) + ".mjs", raw]
     : raw.endsWith(".mjs")
@@ -489,9 +492,14 @@ function resolveRelativeImport(root: string, fromFile: string, specifier: string
         ? [raw.slice(0, -4) + ".cts", raw]
         : SOURCE_FILE_RE.test(raw)
           ? [raw]
-          : [raw + ".ts", raw + ".tsx", raw + ".mts", raw + ".js", raw + ".mjs", raw + ".cjs", raw + "/index.ts", raw + "/index.js"];
+          : [raw + ".ts", raw + ".tsx", raw + ".mts", raw + ".js", raw + ".mjs", raw + ".cjs", raw + "/index.ts", raw + "/index.js", raw];
   for (const candidate of candidates) {
-    if (existsSync(join(root, candidate))) return candidate;
+    const fullPath = join(root, candidate);
+    try {
+      if (statSync(fullPath).isFile()) return candidate;
+    } catch {
+      continue;
+    }
   }
   return null;
 }
@@ -650,14 +658,16 @@ function extractImportsFromSource(text: string, lang: "ts" | "tsx" | "js" | "jsx
 }
 
 function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseEdge>> {
-  const files = [
+  const queue = [
     ...walkSourceFiles(root, "src"),
     ...walkSourceFiles(root, "scripts"),
     ...walkSourceFiles(root, "benchmark"),
     ...walkSourceFiles(root, "test"),
   ];
+  const scanned = new Set<string>(queue);
   const reverse = new Map<string, Map<string, ReverseEdge>>();
-  for (const file of files) {
+  for (let index = 0; index < queue.length; index++) {
+    const file = queue[index]!;
     let text: string;
     try {
       text = readFileSync(join(root, file), "utf8");
@@ -671,6 +681,10 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       if (item.isDynamic) edge.hasDynamicImport = true;
       else edge.hasStaticEdge = true;
       for (const symbol of item.symbols) edge.importedSymbols.add(symbol);
+      if (SOURCE_FILE_RE.test(target) && !scanned.has(target)) {
+        scanned.add(target);
+        queue.push(target);
+      }
     }
   }
   return reverse;

@@ -190,6 +190,29 @@ describe("selective test planner", () => {
     }
   });
 
+  it("follows resolved local helpers outside the initial scan roots and Vite query-qualified imports", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-root-query-"));
+    try {
+      mkdirSync(join(dir, "src/lib"), { recursive: true });
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "src/lib/freshLeaf.ts"), "export const value = 1;\n");
+      writeFileSync(join(dir, "rootHelper.ts"), "import { value } from \"./src/lib/freshLeaf.js\";\nexport const fromRoot = value;\n");
+      writeFileSync(join(dir, "test/freshDirect.test.ts"), "import { value } from \"../src/lib/freshLeaf.js\";\nexport const a = value;\n");
+      writeFileSync(join(dir, "test/freshRootHelper.test.ts"), "import { fromRoot } from \"../rootHelper.js\";\nexport const b = fromRoot;\n");
+      writeFileSync(join(dir, "test/freshRawQuery.test.ts"), "import rawLeaf from \"../src/lib/freshLeaf.ts?raw\";\nexport const c = rawLeaf;\n");
+
+      const leafPlan = planSelectiveRun(["src/lib/freshLeaf.ts"], dir);
+      expect(leafPlan.mode).toBe("selective");
+      expect(leafPlan.tests).toEqual([
+        "test/freshDirect.test.ts",
+        "test/freshRawQuery.test.ts",
+        "test/freshRootHelper.test.ts",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("selects benchmarkHarness.test.ts for every handler replayed by benchmark scenarios", () => {
     const handlerFileByCommand: Record<string, string> = {
       "deny-assignment": "src/commands/denyAssignment.ts",
