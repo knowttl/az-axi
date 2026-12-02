@@ -62,11 +62,14 @@ describe("selective test planner", () => {
     "src/help.ts",
     "src/response-diagnostics.ts",
     "src/lib/acrHelp.ts",
+    "src/lib/acrMetadata.ts",
     "src/lib/client.ts",
+    "src/lib/keyvaultMetadata.ts",
     "src/lib/registry.ts",
     "src/lib/policy.ts",
     "src/lib/redact.ts",
     "src/lib/router.ts",
+    "src/lib/storageMetadata.ts",
     "src/lib/args.ts",
     "src/lib/auth.ts",
     "src/lib/config.ts",
@@ -93,24 +96,6 @@ describe("selective test planner", () => {
     expect(plan.tests).toContain("test/rgQuery.test.ts");
     expect(plan.tests).not.toContain("test/acrReadsCli.test.ts");
     expect(plan.tests).not.toContain("test/sentinelIncidentsCli.test.ts");
-  });
-
-  it("preserves tests reached through client.ts named re-exports", () => {
-    const acrPlan = planSelectiveRun(["src/lib/acrMetadata.ts"], ROOT);
-    expect(acrPlan.mode).toBe("selective");
-    expect(acrPlan.tests).toContain("test/acrMetadata.test.ts");
-    expect(acrPlan.tests).toContain("test/response-diagnostics.test.ts");
-    expect(acrPlan.tests).not.toContain("test/sentinelIncidentsCli.test.ts");
-
-    const kvPlan = planSelectiveRun(["src/lib/keyvaultMetadata.ts"], ROOT);
-    expect(kvPlan.mode).toBe("selective");
-    expect(kvPlan.tests).toContain("test/keyvaultMetadata.test.ts");
-    expect(kvPlan.tests).toContain("test/response-diagnostics.test.ts");
-
-    const storagePlan = planSelectiveRun(["src/lib/storageMetadata.ts"], ROOT);
-    expect(storagePlan.mode).toBe("selective");
-    expect(storagePlan.tests).toContain("test/storageMetadata.test.ts");
-    expect(storagePlan.tests).toContain("test/response-diagnostics.test.ts");
   });
 
   it("includes subprocess CLI tests for leaf command files", () => {
@@ -142,7 +127,7 @@ describe("selective test planner", () => {
     }
   });
 
-  it("translates aliased named re-exports across chained barrels", () => {
+  it("preserves module-evaluation dependencies through chained static re-exports", () => {
     const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-reexport-"));
     try {
       mkdirSync(join(dir, "src/lib"), { recursive: true });
@@ -154,7 +139,21 @@ describe("selective test planner", () => {
       writeFileSync(join(dir, "test/otherConsumer.test.ts"), "import { other } from \"../src/lib/barrel2.js\";\nexport const y = other;\n");
       const plan = planSelectiveRun(["src/lib/leaf.ts"], dir);
       expect(plan.mode).toBe("selective");
-      expect(plan.tests).toEqual(["test/bazConsumer.test.ts"]);
+      expect(plan.tests).toEqual(["test/bazConsumer.test.ts", "test/otherConsumer.test.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("selects the inventory test when a mapped test path is renamed or deleted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "az-axi-selective-mapped-rename-"));
+    try {
+      mkdirSync(join(dir, "test"), { recursive: true });
+      writeFileSync(join(dir, "test/tagCommand.test.ts"), "export const renamed = true;\n");
+      writeFileSync(join(dir, "test/testSelective.test.ts"), "export const inventory = true;\n");
+      const plan = planSelectiveRun(["test/tagUpdate.test.ts", "test/tagCommand.test.ts"], dir);
+      expect(plan.mode).toBe("selective");
+      expect(plan.tests).toEqual(["test/tagCommand.test.ts", "test/testSelective.test.ts"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

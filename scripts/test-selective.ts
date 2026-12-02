@@ -41,6 +41,7 @@ export const FULL_SUITE_EXACT: readonly string[] = [
   "src/help.ts",
   "src/response-diagnostics.ts",
   "src/lib/acrHelp.ts",
+  "src/lib/acrMetadata.ts",
   "src/lib/apiVersions.ts",
   "src/lib/args.ts",
   "src/lib/argv.ts",
@@ -60,6 +61,7 @@ export const FULL_SUITE_EXACT: readonly string[] = [
   "src/lib/governance.ts",
   "src/lib/governanceHelp.ts",
   "src/lib/keyvaultHelp.ts",
+  "src/lib/keyvaultMetadata.ts",
   "src/lib/lro.ts",
   "src/lib/monitorHelp.ts",
   "src/lib/nativeGraph.ts",
@@ -79,6 +81,7 @@ export const FULL_SUITE_EXACT: readonly string[] = [
   "src/lib/shell.ts",
   "src/lib/stdin.ts",
   "src/lib/storageHelp.ts",
+  "src/lib/storageMetadata.ts",
   "src/lib/time.ts",
   "src/lib/version.ts",
   "src/lib/writeLog.ts",
@@ -257,11 +260,6 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/computeReads.test.ts",
     "test/computeReadsCli.test.ts",
   ],
-  "src/lib/acrMetadata.ts": [
-    "test/acrMetadata.test.ts",
-    "test/acrReads.test.ts",
-    "test/acrReadsCli.test.ts",
-  ],
   "src/lib/azReadCatalogue.ts": [
     "test/azPassthrough.test.ts",
     "test/azReadCatalogue.test.ts",
@@ -277,10 +275,6 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/lib/hookTarget.ts": [
     "test/hookTarget.test.ts",
   ],
-  "src/lib/keyvaultMetadata.ts": [
-    "test/keyvaultMetadata.test.ts",
-    "test/keyvaultReads.test.ts",
-  ],
   "src/lib/kusto.ts": [
     "test/kusto.test.ts",
     "test/kqlValidation.test.ts",
@@ -294,11 +288,6 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   ],
   "src/lib/skillHint.ts": [
     "test/skillHint.test.ts",
-  ],
-  "src/lib/storageMetadata.ts": [
-    "test/storageMetadata.test.ts",
-    "test/storageReads.test.ts",
-    "test/storageReadsCli.test.ts",
   ],
   "skills/az-axi/SKILL.md": [
     "test/skill.test.ts",
@@ -327,22 +316,21 @@ const BENCHMARK_TESTS: readonly string[] = [
 
 const DOCS_ONLY_SET = new Set<string>(DOCS_ONLY_EXACT);
 const FULL_SUITE_SET = new Set<string>(FULL_SUITE_EXACT);
+const INVENTORY_TEST_FILE = "test/testSelective.test.ts";
+const MAPPED_PATHS = new Set<string>([
+  ...Object.keys(LEAF_TEST_MAP),
+  ...Object.values(LEAF_TEST_MAP).flat(),
+  ...BENCHMARK_TESTS,
+]);
 const STATIC_IMPORT_RE = /\b(import|export)\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'](\.[^"']+)["']/g;
 const SIDE_EFFECT_IMPORT_RE = /\bimport\s+["'](\.[^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'](\.[^"']+)["']\s*\)/g;
 
-interface ReexportBinding {
-  sourceName: string;
-  exportedName: string;
-}
-
 interface ReverseEdge {
   importer: string;
-  hasDirectImport: boolean;
+  hasStaticEdge: boolean;
   hasDynamicImport: boolean;
   importedSymbols: Set<string>;
-  reexportedBindings: ReexportBinding[];
-  hasWildcardReexport: boolean;
 }
 
 export interface SelectivePlan {
@@ -428,27 +416,6 @@ function parseImportSymbols(clause: string): string[] {
   return names.length > 0 ? names : ["*"];
 }
 
-function parseReexportBindings(clause: string): { bindings: ReexportBinding[]; wildcard: boolean } {
-  const trimmed = clause.trim();
-  const braceMatch = /\{([\s\S]*)\}/.exec(trimmed);
-  if (!braceMatch) return { bindings: [], wildcard: true };
-  const beforeBrace = trimmed.slice(0, braceMatch.index).trim();
-  if (beforeBrace.length > 0 && beforeBrace !== "type") return { bindings: [], wildcard: true };
-  const body = braceMatch[1]!;
-  const bindings: ReexportBinding[] = [];
-  for (const rawPart of body.split(",")) {
-    const part = rawPart.trim().replace(/^type\s+/, "");
-    if (part.length === 0) continue;
-    const asParts = part.split(/\s+as\s+/);
-    const sourceName = asParts[0]!.trim();
-    const exportedName = (asParts[1] ?? asParts[0])!.trim();
-    if (sourceName.length > 0 && exportedName.length > 0) {
-      bindings.push({ sourceName, exportedName });
-    }
-  }
-  return bindings.length > 0 ? { bindings, wildcard: false } : { bindings: [], wildcard: true };
-}
-
 function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target: string, importer: string): ReverseEdge {
   let byImporter = reverse.get(target);
   if (!byImporter) {
@@ -459,11 +426,9 @@ function getOrCreateEdge(reverse: Map<string, Map<string, ReverseEdge>>, target:
   if (!edge) {
     edge = {
       importer,
-      hasDirectImport: false,
+      hasStaticEdge: false,
       hasDynamicImport: false,
       importedSymbols: new Set<string>(),
-      reexportedBindings: [],
-      hasWildcardReexport: false,
     };
     byImporter.set(importer, edge);
   }
@@ -486,21 +451,14 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       continue;
     }
     for (const match of text.matchAll(STATIC_IMPORT_RE)) {
-      const kind = match[1] as "import" | "export";
       const clause = match[2] ?? "";
       const specifier = match[3];
       if (!specifier) continue;
       const target = resolveRelativeImport(root, file, specifier);
       if (!target) continue;
       const edge = getOrCreateEdge(reverse, target, file);
-      if (kind === "import") {
-        edge.hasDirectImport = true;
-        for (const symbol of parseImportSymbols(clause)) edge.importedSymbols.add(symbol);
-      } else {
-        const parsed = parseReexportBindings(clause);
-        if (parsed.wildcard) edge.hasWildcardReexport = true;
-        for (const binding of parsed.bindings) edge.reexportedBindings.push(binding);
-      }
+      edge.hasStaticEdge = true;
+      for (const symbol of parseImportSymbols(clause)) edge.importedSymbols.add(symbol);
     }
     for (const match of text.matchAll(SIDE_EFFECT_IMPORT_RE)) {
       const specifier = match[1];
@@ -508,7 +466,7 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
       const target = resolveRelativeImport(root, file, specifier);
       if (!target) continue;
       const edge = getOrCreateEdge(reverse, target, file);
-      edge.hasDirectImport = true;
+      edge.hasStaticEdge = true;
       edge.importedSymbols.add("*");
     }
     for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
@@ -525,24 +483,11 @@ function buildReverseImportGraph(root: string): Map<string, Map<string, ReverseE
 }
 
 function edgeMatchesSymbols(edge: ReverseEdge, wantedSymbols: Set<string>): boolean {
-  if (edge.hasDynamicImport || edge.hasWildcardReexport) return true;
+  if (edge.hasDynamicImport) return true;
   for (const symbol of edge.importedSymbols) {
     if (symbol === "*" || wantedSymbols.has(symbol)) return true;
   }
-  for (const binding of edge.reexportedBindings) {
-    if (wantedSymbols.has(binding.sourceName)) return true;
-  }
   return false;
-}
-
-function translateReexportFilter(edge: ReverseEdge, filterSymbols: Set<string> | null): Set<string> {
-  const exported = new Set<string>();
-  for (const binding of edge.reexportedBindings) {
-    if (filterSymbols === null || filterSymbols.has(binding.sourceName)) {
-      exported.add(binding.exportedName);
-    }
-  }
-  return exported;
 }
 
 function collectAffectedTests(
@@ -590,23 +535,13 @@ function collectAffectedTests(
         selected.add(importer);
         continue;
       }
-      const isPureNamedReexport =
-        !edge.hasDirectImport &&
-        !edge.hasDynamicImport &&
-        !edge.hasWildcardReexport &&
-        edge.reexportedBindings.length > 0;
       const isRegistryDynamicLoader =
         importer === REGISTRY_FILE &&
-        !edge.hasDirectImport &&
-        !edge.hasWildcardReexport &&
-        edge.reexportedBindings.length === 0 &&
+        !edge.hasStaticEdge &&
         edge.hasDynamicImport;
 
       let nextFilter: Set<string> | null = null;
-      if (isPureNamedReexport) {
-        nextFilter = translateReexportFilter(edge, filterSymbols);
-        if (nextFilter.size === 0) continue;
-      } else if (isRegistryDynamicLoader) {
+      if (isRegistryDynamicLoader) {
         nextFilter = REGISTRY_LOADER_SYMBOLS;
       } else if (FULL_SUITE_SET.has(importer) && !CLI_ENTRYPOINTS.has(importer)) {
         return {
@@ -662,6 +597,9 @@ export function planSelectiveRun(changedFiles: readonly string[], root = ROOT): 
   const unmappedReasons: string[] = [];
   for (const file of normalized) {
     if (isDocsOnlyFile(file)) continue;
+    if (!existsSync(join(root, file)) && MAPPED_PATHS.has(file) && existsSync(join(root, INVENTORY_TEST_FILE))) {
+      selectedTests.add(INVENTORY_TEST_FILE);
+    }
     if (isTestFile(file) && !existsSync(join(root, file))) {
       continue;
     }
