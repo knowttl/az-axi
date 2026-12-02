@@ -22,6 +22,7 @@ export const DOCS_ONLY_PREFIXES: readonly string[] = [
 ];
 
 export const FULL_SUITE_EXACT: readonly string[] = [
+  ".no-mistakes.yaml",
   ".nvmrc",
   "axi-credential.schema.json",
   "package.json",
@@ -206,6 +207,8 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
     "test/monitorReadsCli.test.ts",
     "test/workspaceAccountCli.test.ts",
     "test/workspaceAccountDiscovery.test.ts",
+    "test/routerCli.test.ts",
+    "test/benchmarkHarness.test.ts",
   ],
   "src/commands/network.ts": [
     "test/networkReads.test.ts",
@@ -243,6 +246,7 @@ export const LEAF_TEST_MAP: Readonly<Record<string, readonly string[]>> = {
   "src/commands/role.ts": [
     "test/roleDefenderReads.test.ts",
     "test/roleDefenderReadsCli.test.ts",
+    "test/routerCli.test.ts",
   ],
   "src/commands/security.ts": [
     "test/defenderAlerts.test.ts",
@@ -757,10 +761,11 @@ function main(): void {
     process.stdout.write(`test:selective: full-suite fallback triggered by ${plan.reasons.join(", ")}.\n`);
     if (dryRun) return;
     const tscScript = join(ROOT, "node_modules/typescript/bin/tsc");
+    const vitestScript = join(ROOT, "node_modules/vitest/vitest.mjs");
     for (const [cmd, args] of [
       [process.execPath, [tscScript, "-p", "tsconfig.json"]],
       [process.execPath, [tscScript, "-p", "tsconfig.tooling.json"]],
-      [process.execPath, ["scripts/isolated-run.mjs", "node_modules/.bin/vitest", "run"]],
+      [process.execPath, ["scripts/isolated-run.mjs", process.execPath, vitestScript, "run"]],
     ] as const) {
       const status = runCommand(cmd, args, ROOT);
       if (status !== 0) process.exit(status);
@@ -771,10 +776,11 @@ function main(): void {
   process.stdout.write(`test:selective: running build, typecheck, and ${plan.tests.length} test ${plan.tests.length === 1 ? "file" : "files"}: ${plan.tests.join(", ")}\n`);
   if (dryRun) return;
   const tscScript = join(ROOT, "node_modules/typescript/bin/tsc");
+  const vitestScript = join(ROOT, "node_modules/vitest/vitest.mjs");
   for (const [cmd, args] of [
     [process.execPath, [tscScript, "-p", "tsconfig.json"]],
     [process.execPath, [tscScript, "-p", "tsconfig.tooling.json"]],
-    [process.execPath, ["scripts/isolated-run.mjs", "node_modules/.bin/vitest", "run", ...plan.tests]],
+    [process.execPath, ["scripts/isolated-run.mjs", process.execPath, vitestScript, "run", ...plan.tests]],
   ] as const) {
     const status = runCommand(cmd, args, ROOT);
     if (status !== 0) process.exit(status);

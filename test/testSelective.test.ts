@@ -128,6 +128,15 @@ describe("selective test planner", () => {
     expect(apiPlan.mode).toBe("selective");
     expect(apiPlan.tests).toContain("test/cli.test.ts");
     expect(apiPlan.tests).toContain("test/toonCompatibility.test.ts");
+
+    const monitorPlan = planSelectiveRun(["src/commands/monitor.ts"], ROOT);
+    expect(monitorPlan.mode).toBe("selective");
+    expect(monitorPlan.tests).toContain("test/routerCli.test.ts");
+    expect(monitorPlan.tests).toContain("test/benchmarkHarness.test.ts");
+
+    const rolePlan = planSelectiveRun(["src/commands/role.ts"], ROOT);
+    expect(rolePlan.mode).toBe("selective");
+    expect(rolePlan.tests).toContain("test/routerCli.test.ts");
   });
 
   it("follows quoted and template-literal dynamic imports for mixed consumers without manual map entries", () => {

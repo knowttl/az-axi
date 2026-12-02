@@ -14,9 +14,10 @@ if (process.platform !== "win32") process.umask(0o077);
 try {
   const [command, ...args] = process.argv.slice(2);
   if (!command) throw new Error("Usage: node scripts/isolated-run.mjs <command> [args...]");
+  const directExec = command === process.execPath || command === "node" || command.toLowerCase().endsWith(".exe");
   const result = spawnSync(command, args, {
     stdio: "inherit",
-    shell: process.platform === "win32",
+    shell: process.platform === "win32" && !directExec,
     env: {
       ...process.env,
       AZ_AXI_TEST_PNPM: process.env.AZ_AXI_TEST_PNPM || (existsSync(pnpm) ? pnpm : "pnpm"),
