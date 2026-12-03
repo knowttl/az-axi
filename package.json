@@ -54,6 +54,7 @@
     "skill:check": "npm run build && node scripts/skill.ts --check",
     "dev": "tsx src/bin/az-axi.ts",
     "test": "node scripts/isolated-run.mjs node_modules/.bin/vitest run",
+    "test:selective": "npm run build && npm test",
     "test:watch": "node scripts/isolated-run.mjs node_modules/.bin/vitest",
     "bench": "node scripts/benchmark/bench.ts",
     "bench:capture": "node scripts/benchmark/capture.ts",
