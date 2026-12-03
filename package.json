@@ -54,7 +54,7 @@
     "skill:check": "npm run build && node scripts/skill.ts --check",
     "dev": "tsx src/bin/az-axi.ts",
     "test": "node scripts/isolated-run.mjs node_modules/.bin/vitest run",
-    "test:selective": "npm run build && npm test",
+    "test:selective": "node scripts/isolated-run.mjs corepack pnpm run build && node scripts/isolated-run.mjs corepack pnpm run lint && node scripts/isolated-run.mjs node scripts/skill.ts --check && node scripts/isolated-run.mjs node scripts/az-read-catalogue.ts --check && corepack pnpm test",
     "test:watch": "node scripts/isolated-run.mjs node_modules/.bin/vitest",
     "bench": "node scripts/benchmark/bench.ts",
     "bench:capture": "node scripts/benchmark/capture.ts",
