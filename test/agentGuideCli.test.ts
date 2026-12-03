@@ -9,7 +9,7 @@ import { activityEvents, defenderAlerts, discoveryResource, discoveryWorkspace, 
   rbacAssignments, resourceGraphPage, sentinelIncidentAlerts, sentinelIncidentEntities, sentinelIncidents,
   SUB_A, subscriptionList, WORKSPACE } from "./samples.js";
 
-const skill = readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8");
+const skill = readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const guide = skill.split("## Investigation quickstart\n")[1]!.split("## Orientation\n")[0]!;
 const examples = guide.match(/```sh\n([\s\S]*?)\n```/)![1]!.split("\n");
 
