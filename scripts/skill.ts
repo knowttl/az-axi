@@ -33,14 +33,15 @@ if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
   process.stderr.write(`${help()}error: ${HELP.usage}\n`);
   process.exit(2);
 }
-const expected = skillMarkdown();
-const commands = readFileSync(COMMANDS_FILE, "utf8");
+const normalizeEol = (text: string) => text.replace(/\r\n/g, "\n");
+const expected = normalizeEol(skillMarkdown());
+const commands = normalizeEol(readFileSync(COMMANDS_FILE, "utf8"));
 const registryBlock = /<!-- command-registry:start -->[\s\S]*?<!-- command-registry:end -->/;
 if (!registryBlock.test(commands)) throw new Error("docs/commands.md is missing command registry markers");
 const expectedCommands = commands.replace(registryBlock,
-  `<!-- command-registry:start -->\n${commandListMarkdown()}\n<!-- command-registry:end -->`);
+  `<!-- command-registry:start -->\n${normalizeEol(commandListMarkdown())}\n<!-- command-registry:end -->`);
 if (args[0] === "--check") {
-  const actual = readFileSync(SKILL_FILE, "utf8");
+  const actual = normalizeEol(readFileSync(SKILL_FILE, "utf8"));
   if (actual !== expected || commands !== expectedCommands) {
     process.stderr.write("error: skill or command reference is stale; run `node scripts/skill.ts` to regenerate\n");
     process.exit(1);
