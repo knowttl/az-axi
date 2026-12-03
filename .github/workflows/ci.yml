@@ -38,18 +38,5 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build
-        run: pnpm run build
-
-      - name: Test
-        run: pnpm test
-
-      - name: Smoke test
-        shell: bash
-        run: |
-          node scripts/isolated-run.mjs node dist/bin/az-axi.js --version
-          node scripts/isolated-run.mjs node dist/bin/az-axi.js --help > /dev/null
-          # Unknown command should exit 2 (AXI principle 6)
-          set +e
-          node scripts/isolated-run.mjs node dist/bin/az-axi.js definitely-not-a-command > /dev/null 2>&1
-          test $? -eq 2
+      - name: Validate
+        run: pnpm run validate
