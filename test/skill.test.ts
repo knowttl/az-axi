@@ -3,15 +3,16 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { skillMarkdown } from "../src/lib/skill.js";
 
+const readSkill = () => readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+
 describe("packaged agent skill", () => {
   it("matches the committed SKILL.md generated from code", () => {
-    const skill = readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8");
-    expect(skill).toBe(skillMarkdown());
+    expect(readSkill()).toBe(skillMarkdown());
   });
 
   it.each([
     ["generated", skillMarkdown()],
-    ["packaged", readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8")],
+    ["packaged", readSkill()],
   ])("exposes valid discovery metadata in the %s skill", (_source, skill) => {
     const match = skill.match(/^---\n([\s\S]*?)\n---\n/);
     expect(match).not.toBeNull();
@@ -23,7 +24,7 @@ describe("packaged agent skill", () => {
   });
 
   it("stays static and non-interactive", () => {
-    const skill = readFileSync(new URL("../skills/az-axi/SKILL.md", import.meta.url), "utf8");
+    const skill = readSkill();
     // No live state: the static skill never carries session data.
     expect(skill).not.toMatch(/\(token\)|tenantId|subscriptionId/);
     // Runnable command forms use the non-interactive npx invocation; the only
