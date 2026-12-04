@@ -10,14 +10,10 @@ From a source checkout:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
-pnpm skill:check
-node dist/bin/az-axi.js --help
+pnpm run validate
 ```
 
+CI and `pnpm run test:selective` run the same `pnpm run validate` command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
 The local validation gate does not require GitHub test CI (`no_ci: true`).
 The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` so nested checkouts are not run.
