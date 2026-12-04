@@ -3,6 +3,13 @@
 All notable changes to az-axi are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.1.19](https://github.com/knowttl/az-axi/compare/v0.1.18...v0.1.19) (2026-12-04)
+
+
+### Bug Fixes
+
+* preserve ARM resource IDs and add --no-truncate to graph query ([#142](https://github.com/knowttl/az-axi/issues/142)) ([0fb06b1](https://github.com/knowttl/az-axi/commit/0fb06b15a3d29d3582a87f4b24e162a3f6f0204d))
+
 ## [0.1.18](https://github.com/knowttl/az-axi/compare/v0.1.17...v0.1.18) (2026-12-01)
 
 
