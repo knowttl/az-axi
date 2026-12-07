@@ -8,6 +8,16 @@ import {
   graphNames, logsResponse, rbacAssignments, resourceGraphPage, subscriptionList,
 } from "./samples.js";
 
+const spawned = vi.hoisted(() => vi.fn());
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawnSync: (...args: Parameters<typeof actual.spawnSync>) => {
+    spawned(...args);
+    return actual.spawnSync(...args);
+  } };
+});
+
 describe("in-process CLI exact-leaf routing with fake transport", () => {
   let dir: string;
   beforeEach(() => {
@@ -265,6 +275,18 @@ describe("in-process CLI exact-leaf routing with fake transport", () => {
     const result = await run(["api", "POST", "/providers/Microsoft.ResourceGraph/resources", "--api-version", "2024-04-01", "--body", "-1"]);
     expect(result.status).toBe(0);
     expect(result.stderr).toContain('"body":-1');
+  });
+
+  it("starts no child process for private file access on win32", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    spawned.mockClear();
+    try {
+      const result = await run(["config", "init", "-n", "added", "--auth", "token"]);
+      expect(spawned).not.toHaveBeenCalled();
+      expect(result.status).toBe(0);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("accepts the name short flag for local profile initialization", async () => {
