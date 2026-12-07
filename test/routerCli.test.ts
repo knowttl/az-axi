@@ -18,6 +18,19 @@ vi.mock("node:child_process", async (importOriginal) => {
   } };
 });
 
+vi.mock("../src/lib/privateFile.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/privateFile.js")>();
+  const acl = () => undefined;
+  return {
+    ...actual,
+    ensurePrivateDirectory: (path: string, options = {}) => actual.ensurePrivateDirectory(path, { acl, ...options }),
+    readPrivateFile: (path: string, secret?: boolean, verifyAcl?: boolean, options = {}) =>
+      actual.readPrivateFile(path, secret, verifyAcl, { acl, ...options }),
+    writePrivateFile: (path: string, content: string, options = {}) => actual.writePrivateFile(path, content, { acl, ...options }),
+    appendPrivateFile: (path: string, content: string, options = {}) => actual.appendPrivateFile(path, content, { acl, ...options }),
+  };
+});
+
 describe("in-process CLI exact-leaf routing with fake transport", () => {
   let dir: string;
   beforeEach(() => {
