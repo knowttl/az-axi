@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
-function check(args, expectedStatus) {
-  const result = spawnSync(
+function check(spawn, args, expectedStatus) {
+  const result = spawn(
     process.execPath,
     ["scripts/isolated-run.mjs", "node", "dist/bin/az-axi.js", ...args],
     {
@@ -20,4 +21,8 @@ function check(args, expectedStatus) {
   }
 }
 
-check(["definitely-not-a-command"], 2);
+export function runSmoke(spawn = spawnSync) {
+  check(spawn, ["definitely-not-a-command"], 2);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) runSmoke();
