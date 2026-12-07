@@ -54,7 +54,7 @@
     "skill:check": "npm run build && node scripts/skill.ts --check",
     "dev": "tsx src/bin/az-axi.ts",
     "test": "node scripts/isolated-run.mjs node_modules/.bin/vitest run",
-    "test:smoke": "node scripts/smoke.mjs",
+    "test:smoke": "node --test test/smokeLaunches.check.mjs && node scripts/smoke.mjs",
     "validate": "node scripts/isolated-run.mjs pnpm run build && node scripts/isolated-run.mjs pnpm run lint && node scripts/isolated-run.mjs node scripts/skill.ts --check && node scripts/isolated-run.mjs node scripts/az-read-catalogue.ts --check && pnpm test && pnpm run test:smoke",
     "test:selective": "pnpm run validate",
     "test:watch": "node scripts/isolated-run.mjs node_modules/.bin/vitest",
