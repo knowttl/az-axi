@@ -13,7 +13,7 @@ pnpm install --frozen-lockfile
 pnpm run validate
 ```
 
-CI and `pnpm run test:selective` run the same `pnpm run validate` command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
+CI runs `pnpm run validate`, and `pnpm run test:selective` runs a frozen-lockfile install and then the same command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
 The maintainer's merge gate runs `pnpm run test:selective` and an independent review, and does not require GitHub test CI.
 The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` so nested checkouts are not run.

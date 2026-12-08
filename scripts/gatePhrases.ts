@@ -6,6 +6,8 @@ export const GATE_PATTERNS: RegExp[] = [
   /no-mistakes review/i,
   /no-mistakes validat/i,
   /no_ci/i,
+  /no-mistakes.*(gate|pipeline|check|review|validat)/i,
+  /(gate|pipeline|check|review|validat).*no-mistakes/i,
 ];
 
 export function isGateLine(line: string): boolean {
