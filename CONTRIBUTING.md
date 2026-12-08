@@ -13,9 +13,9 @@ pnpm install --frozen-lockfile
 pnpm run validate
 ```
 
-CI and `pnpm run test:selective` run the same `pnpm run validate` command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
+CI runs `pnpm run validate`, and `pnpm run test:selective` runs a frozen-lockfile install and then the same command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
-The local validation gate does not require GitHub test CI (`no_ci: true`).
+The maintainer's merge gate runs `pnpm run test:selective` and an independent review, and does not require GitHub test CI.
 The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` so nested checkouts are not run.
 Packaged CLI tests reuse the local pnpm store and cache, fetching missing dependencies or registry metadata from the public npm registry when needed.
 Set `AZ_AXI_TEST_PNPM_STORE` and `AZ_AXI_TEST_PNPM_CACHE` to empty directories to verify a cold install.
@@ -100,6 +100,6 @@ Registry deprecation is a separate maintainer operation; this policy does not as
 
 Conventional commits on `main` produce a release-please PR with the version and generated changelog changes.
 Merging a release PR creates its tag and GitHub release, then builds, typechecks and tests that tag and publishes it to npm with OIDC provenance unless the version is already published.
-Release validation is separate from the local gate's GitHub test-CI policy.
+Release validation is separate from the merge gate.
 Do not hand-edit `CHANGELOG.md`; release-please owns it and GitHub release notes.
 To extract a changelog section locally, run `node scripts/release-notes.ts v<version>`.
