@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+const gateName = /(?<![\w/-])no-mistakes(?![\w-])/i;
 
 function markdownFiles(root: string, dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return path === join(root, "docs", "design") ? [] : markdownFiles(root, path);
-    return /\.md$/i.test(name) && !/^CHANGELOG/i.test(name) ? [path] : [];
+    return /\.mdx?$/i.test(name) && !/^CHANGELOG/i.test(name) ? [path] : [];
   });
 }
 
