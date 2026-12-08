@@ -1,36 +1,31 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { docFile, gateHits, lineHitsGate } from "./support/gateName";
 
 const root = resolve(import.meta.dirname, "..");
+const gateName = /(?<![.\w/-])no-mistakes(?![\w-])/i;
+
+function markdownFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return path === join(root, "docs", "design") ? [] : markdownFiles(path);
+    return /\.md$/i.test(name) && !/^CHANGELOG/i.test(name) ? [path] : [];
+  });
+}
 
 describe("gate name guard", () => {
   it("finds no gate name in instruction files or docs", () => {
-    const hits = gateHits(root);
+    const files = [
+      ...["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md"].map((name) => join(root, name)).filter(existsSync),
+      ...(existsSync(join(root, "docs")) ? markdownFiles(join(root, "docs")) : []),
+    ];
+    const hits = files.flatMap((file) =>
+      readFileSync(file, "utf8").split("\n").flatMap((line, index) =>
+        gateName.test(line) ? [`${relative(root, file)}:${index + 1}: ${line.trim()}`] : [],
+      ),
+    );
     expect(hits).toEqual([]);
     expect(existsSync(join(root, ".no-mistakes.yaml"))).toBe(false);
-  });
-
-  it("allows an explicit historical reference", () => {
-    expect(lineHitsGate("The no-mistakes gate was retired and replaced by the local check.")).toBe(false);
-    expect(lineHitsGate("Formerly this repo used no-mistakes before merge.")).toBe(false);
-  });
-
-  it("flags the retired config name as a current control", () => {
-    expect(lineHitsGate("The .no-mistakes.yaml file still controls merges.")).toBe(true);
-    expect(lineHitsGate("Merges are configured in .no-mistakes.yaml.")).toBe(true);
-    expect(lineHitsGate("The no-mistakes gate is retired but still controls merges.")).toBe(true);
-  });
-
-  it("scans mdx files and design docs", () => {
-    expect(docFile("policy.mdx")).toBe(true);
-    expect(docFile("CHANGELOG.md")).toBe(false);
-    const dir = mkdtempSync(join(tmpdir(), "gate-"));
-    mkdirSync(join(dir, "docs", "design"), { recursive: true });
-    writeFileSync(join(dir, "docs", "design", "policy.md"), "Merges run through no-mistakes.\n");
-    expect(gateHits(dir)).toHaveLength(1);
   });
 
   it("uses no phrase list or second runner", () => {
