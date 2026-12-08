@@ -1,17 +1,9 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isGateLine } from "../scripts/gatePhrases.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const GATE_PHRASES = [
-  ".no-mistakes.yaml",
-  "no-mistakes gate",
-  "no-mistakes pipeline",
-  "no-mistakes check",
-  "no-mistakes review",
-  "no-mistakes validat",
-  "no_ci",
-];
 
 function docFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -29,7 +21,7 @@ describe("instruction files and docs", () => {
     ];
     const hits = files.flatMap((file) =>
       readFileSync(file, "utf8").split("\n").flatMap((line, index) =>
-        GATE_PHRASES.some((phrase) => line.toLowerCase().includes(phrase)) ? [`${relative(root, file)}:${index + 1}: ${line.trim()}`] : [],
+        isGateLine(line) ? [`${relative(root, file)}:${index + 1}: ${line.trim()}`] : [],
       ),
     );
     expect(hits).toEqual([]);
