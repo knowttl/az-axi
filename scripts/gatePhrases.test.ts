@@ -19,6 +19,6 @@ describe("gate phrase guard", () => {
 
   it("installs frozen dependencies in the gate script", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
-    assert.match(pkg.scripts["test:selective"], /pnpm install --frozen-lockfile --ignore-scripts/);
+    assert.match(pkg.scripts["test:selective"] ?? "", /pnpm install --frozen-lockfile --ignore-scripts/);
   });
 });
