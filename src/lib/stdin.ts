@@ -1,5 +1,7 @@
+import { runtime } from "./runtime.js";
+
 export async function readStdinIfPiped(
-  stream: NodeJS.ReadableStream = process.stdin,
+  stream: NodeJS.ReadableStream = runtime.stdin ?? process.stdin,
 ): Promise<Buffer | undefined> {
   if ((stream as NodeJS.ReadStream).isTTY === true) return undefined;
   const chunks: Buffer[] = [];

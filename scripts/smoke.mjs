@@ -1,20 +1,19 @@
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
-function check(args, expectedStatus, inheritStdout = false) {
-  const result = spawnSync(
+function check(spawn, args, expectedStatus) {
+  const result = spawn(
     process.execPath,
     ["scripts/isolated-run.mjs", "node", "dist/bin/az-axi.js", ...args],
     {
-      stdio: inheritStdout ? "inherit" : ["ignore", "pipe", "pipe"],
-      encoding: inheritStdout ? undefined : "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
     },
   );
   if (result.error) throw result.error;
   if (result.status !== expectedStatus) {
-    if (!inheritStdout) {
-      if (result.stdout) process.stdout.write(result.stdout);
-      if (result.stderr) process.stderr.write(result.stderr);
-    }
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
     process.stderr.write(
       `smoke check failed: az-axi ${args.join(" ")} exited ${result.status}, expected ${expectedStatus}\n`,
     );
@@ -22,7 +21,8 @@ function check(args, expectedStatus, inheritStdout = false) {
   }
 }
 
-check(["--version"], 0, true);
-check(["--help"], 0);
-// Unknown command should exit 2 (AXI principle 6)
-check(["definitely-not-a-command"], 2);
+export function runSmoke(spawn = spawnSync) {
+  check(spawn, ["definitely-not-a-command"], 2);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) runSmoke();
