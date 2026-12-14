@@ -157,7 +157,7 @@ See [output and paging controls](docs/commands.md#behavior) for `--all`, `--max-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local validation, generated references, development and releases.
-Repository documentation ownership and validation policy live in [.no-mistakes.yaml](.no-mistakes.yaml).
+Merges require `pnpm run validate` and an independent review.
 
 ## Security
 
