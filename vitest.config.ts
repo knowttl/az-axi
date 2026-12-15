@@ -2,7 +2,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: configDefaults.include.map((pattern) => `test/${pattern}`),
+    include: configDefaults.include.map((pattern) => `{test,src}/${pattern}`),
     maxWorkers: 2,
   },
 });

@@ -16,12 +16,13 @@ pnpm run validate
 CI runs `pnpm run validate`, and `pnpm run test:selective` runs a frozen-lockfile install and then the same command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
 The maintainer's merge gate runs `pnpm run test:selective` and an independent review, and does not require GitHub test CI.
-The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` so nested checkouts are not run.
+The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` and `src/` so nested checkouts are not run.
 Packaged CLI tests reuse the local pnpm store and cache, fetching missing dependencies or registry metadata from the public npm registry when needed.
 Set `AZ_AXI_TEST_PNPM_STORE` and `AZ_AXI_TEST_PNPM_CACHE` to empty directories to verify a cold install.
 The isolated runner resolves cached pnpm before replacing HOME and disables Corepack downloads; packaged installs use `--prefer-offline` with isolated npm configuration.
 CLI requests to Azure still use offline fakes.
-Vitest's default filename patterns and exclusions remain in effect within that directory.
+Vitest's default filename patterns and exclusions remain in effect within both directories.
+Full validation rejects focused tests and fails if any test is skipped, marked todo, or still pending.
 The identifier guard rejects tenant identifiers and private domains in repository text.
 Use synthetic identifiers and example domains when adding tests or documentation.
 
