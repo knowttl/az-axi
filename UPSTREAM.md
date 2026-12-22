@@ -24,7 +24,7 @@ Update the row of a file in the same commit that changes it.
 | File | Upstream path | Local changes |
 |---|---|---|
 | `tsconfig.json` | `tsconfig.json` | none |
-| `.nvmrc` | `.nvmrc` | none |
+| `.nvmrc` | `.nvmrc` | Selects Node.js 24 for source-checkout tooling |
 | `pnpm-workspace.yaml` | `pnpm-workspace.yaml` | none |
 | `.gitignore` | `.gitignore` | ado-axi names replaced with az-axi names, Azure benchmark comments |
 | `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | smoke test runs `dist/bin/az-axi.js` |
