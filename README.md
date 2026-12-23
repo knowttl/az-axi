@@ -51,6 +51,8 @@ az-axi setup hooks
 ```
 
 Restart the agent session after setup.
+Setup never reads, creates or changes `~/.codex/config.toml`.
+Codex 0.124.0 and later run hooks by default, so only someone who turned hooks off needs to act: set `hooks = true` under `[features]` in that file, or `codex_hooks = true` on Codex 0.124.0 to 0.128.0.
 Claude Code, Codex and OpenCode receive local profile, scope, write posture and next-step context; only Claude Code receives the approval guard.
 For on-demand discovery, install the skill: `npx skills add knowttl/az-axi --skill az-axi`.
 The hooks and skill grant no Azure permissions.
