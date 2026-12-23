@@ -17,7 +17,7 @@ Update the row of a file in the same commit that changes it.
 | `src/lib/context.ts` | `src/lib/context.ts` | Profile flags are the Azure selector set; selected file profiles ignore env scope overrides; `subcommandOf` throws a `VALIDATION_ERROR` instead of a plain `Error` |
 | `src/lib/format.ts` | `src/lib/format.ts` | none |
 | `src/lib/paths.ts` | `src/lib/paths.ts` | none |
-| `src/lib/stdin.ts` | `src/lib/stdin.ts` | none |
+| `src/lib/stdin.ts` | `src/lib/stdin.ts` | Defaults to the in-process test stream from [runtime.ts](src/lib/runtime.ts) when one is set |
 
 ## Copied tooling files
 
@@ -28,7 +28,7 @@ Update the row of a file in the same commit that changes it.
 | `pnpm-workspace.yaml` | `pnpm-workspace.yaml` | none |
 | `.gitignore` | `.gitignore` | ado-axi names replaced with az-axi names, Azure benchmark comments |
 | `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | smoke test runs `dist/bin/az-axi.js` |
-| `scripts/release-notes.mjs` | `scripts/release-notes.mjs` | Also recognizes unlinked release-please version headings |
+| `scripts/release-notes.ts` | `scripts/release-notes.mjs` | Converted to TypeScript; also recognizes unlinked release-please version headings |
 | `test/release-notes.test.ts` | `test/release-notes.test.ts` | Coverage for unlinked release-please version headings |
 | `package.json` | `package.json` | az-axi name, metadata, `files` and `bin`, including the hosted credential profile schema; no-emit `typecheck` and `lint` scripts; read-catalogue maintenance scripts (see [command safety reference](docs/safety.md#pinned-azure-cli-read-catalogue)); skill generation and drift-check scripts (see [command reference](docs/commands.md#exact-command-reference)), YAML parser for skill frontmatter tests; benchmark scripts adapted for Azure (see [CONTRIBUTING.md](CONTRIBUTING.md#benchmarks)) |
 
