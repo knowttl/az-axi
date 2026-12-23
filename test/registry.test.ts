@@ -75,10 +75,8 @@ describe("exact leaf contracts", () => {
     expect(Object.keys(COMMAND_HELP)).toEqual(names);
     expect(documentedLeaves(Object.values(COMMAND_HELP).join("\n")))
       .toEqual(COMMAND_LEAVES.map((leaf: CommandLeaf) => leaf.handlerPath ?? leaf.path).sort());
-    const exactPaths = COMMAND_LEAVES.flatMap((leaf: CommandLeaf) => [leaf.path, ...leaf.aliases ?? []]);
-    const overview = documentedLeaves(TOP_LEVEL_HELP);
-    expect(overview.filter((path) => !exactPaths.includes(path))).toEqual([]);
-    expect(exactPaths.filter((path) => !overview.some((shown) => path === shown || path.startsWith(`${shown} `)))).toEqual([]);
+    expect(documentedLeaves(TOP_LEVEL_HELP))
+      .toEqual(COMMAND_LEAVES.flatMap((leaf: CommandLeaf) => [leaf.path, ...leaf.aliases ?? []]).sort());
     for (const name of names) {
       expect(typeof COMMAND_HELP[name]).toBe("string");
       const module = await COMMANDS[name!]!();

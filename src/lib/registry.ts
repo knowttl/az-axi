@@ -274,7 +274,7 @@ const HELP_OVERVIEWS = {
   rg: "az-axi rg query \"<kql>\"                  # Resource Graph query across subscriptions",
   rbac: "az-axi rbac list [--privileged]           # role assignments with principal names",
   activity: "az-axi activity list [--since 24h]        # activity log across subscriptions, newest first",
-  defender: "az-axi defender alerts|assessments|score  # Defender for Cloud posture",
+  defender: "az-axi defender alerts|assessments|score  # Defender for Cloud posture\naz-axi defender alerts get <alert-resource-id>  # one Defender alert by resource ID",
   security: "az-axi security pricing|sub-assessment list|show  # Defender plans and assessment findings\naz-axi security alert update             # gated status update for one Defender alert",
   role: "az-axi role definition list|show            # built-in and custom role definitions with permission planes",
   vm: "az-axi vm list|show|get-instance-view        # virtual machines with live power state from the instance view",
