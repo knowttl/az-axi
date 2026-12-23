@@ -243,10 +243,26 @@ describe("api passthrough writes", () => {
     expect(requests()).toEqual([{ method: "PUT", url: `https://management.azure.com${path}?api-version=1`, body: { properties: {} } }]);
   });
 
-  it.each([["graph", "/v1.0/users/user1"], ["logs", "/v1/workspaces/w1"]])("keeps %s writes blocked", async (resource, path) => {
+  it.each([["graph", "/v1.0/users/user1", "https://graph.microsoft.com"], ["logs", "/v1/workspaces/w1", "https://api.loganalytics.io"]])("sends %s writes to the service under the passthrough rules", async (resource, path, host) => {
     for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
-      await expect(run([method, path, "--resource", resource, "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
+      await run([method, path, "--resource", resource, "--body", "{}"]);
     }
+    expect(requests().map((request) => `${request.method} ${request.url}`)).toEqual(["PUT", "PATCH", "POST", "DELETE"].map((method) => `${method} ${host}${path}`));
+  });
+
+  it.each([
+    "/v1.0/applications/app1/addPassword", "/v1.0/servicePrincipals/sp1/addKey", "/v1.0/servicePrincipals/sp1/addTokenSigningCertificate",
+    "/v1.0/applications/app1/federatedIdentityCredentials", "/v1.0/users/user1/authentication/temporaryAccessPassMethods",
+    "/v1.0/users/user1/authentication/passwordMethods/p1/resetPassword", "/v1.0/servicePrincipals/sp1/createPasswordSingleSignOnCredentials",
+    "/v1.0/servicePrincipals/sp1/synchronization/secrets",
+  ])("refuses Graph write %s that creates or returns a credential", async (path) => {
+    await expect(run(["POST", path, "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("passes a Graph 403 on", async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(json({ error: { code: "Authorization_RequestDenied", message: "Insufficient privileges" } }, 403)));
+    await expect(run(["PATCH", "/v1.0/users/user1", "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|PERMISSION|AUTH|API_ERROR/) });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });

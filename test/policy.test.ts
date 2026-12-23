@@ -340,12 +340,10 @@ describe("read-only boundary and gates", () => {
     },
   );
 
-  it.each(CLASSIFICATION.filter(([resource, , , cls]) => resource !== "arm" && cls !== "read" && cls !== "query"))(
-    "blocks non-arm write %s %s %s with READ_ONLY",
+  it.each(CLASSIFICATION.filter(([resource, , , cls]) => resource !== "arm" && (cls === "write" || cls === "destructive")))(
+    "lets non-arm write %s %s %s through to the service",
     (resource, method, path, cls) => {
-      expect(() => assertReadOnlyBoundary({ resource, method, path }, cls)).toThrowError(
-        expect.objectContaining({ code: "READ_ONLY" }),
-      );
+      expect(() => assertReadOnlyBoundary({ resource, method, path }, cls)).not.toThrow();
     },
   );
 

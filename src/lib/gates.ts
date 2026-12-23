@@ -57,6 +57,13 @@ export function subscriptionOfPath(path: string): string | undefined {
   return /^\/subscriptions\/([^/?#]+)/i.exec(barePath(path))?.[1];
 }
 
+/** The management group from a leading `/providers/Microsoft.Management/managementGroups/{name}`, if any. */
+export function managementGroupOfPath(path: string): string | undefined {
+  const segments = rawSegments(path);
+  return segments[0]?.toLowerCase() === "providers" && segments[1]?.toLowerCase() === "microsoft.management" &&
+    segments[2]?.toLowerCase() === "managementgroups" ? segments[3] : undefined;
+}
+
 export function assertNotReadOnlyForced(method: string): void {
   if (readOnlyForced()) {
     throw new AxiError(
@@ -96,19 +103,26 @@ export function enforceGates(
     );
   }
 
-  // Gate 3: the write must target a subscription in the profile's own
-  // `subscriptions` (copied to `writeSubscriptions` before any flag or env
-  // override, so neither can widen it). Paths with no subscription segment
-  // (management group or tenant scope) are always blocked in v1.
+  // Gate 3: the write must target a scope the config file itself names:
+  // a subscription in `subscriptions` (copied to `writeSubscriptions` before
+  // any flag or env override, so neither can widen it), a management group in
+  // `writeManagementGroups`, or any tenant-level scope with `writeTenant`.
   const subscription = subscriptionOfPath(request.path);
-  const allowed = new Set(profile.writeSubscriptions.map((id) => id.toLowerCase()));
-  if (subscription === undefined || !allowed.has(subscription.toLowerCase())) {
+  const managementGroup = subscription === undefined ? managementGroupOfPath(request.path) : undefined;
+  const allowed = subscription !== undefined
+    ? profile.writeSubscriptions.some((id) => id.toLowerCase() === subscription.toLowerCase())
+    : managementGroup !== undefined
+      ? (profile.writeManagementGroups ?? []).some((name) => name.toLowerCase() === managementGroup.toLowerCase())
+      : profile.writeTenant === true;
+  if (!allowed) {
     throw new AxiError(
-      subscription === undefined
-        ? `blocked: writes without a subscription scope are disabled for profile '${profile.name}' (${method} request)`
-        : `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`,
+      subscription !== undefined
+        ? `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`
+        : managementGroup !== undefined
+          ? `blocked: writes to management group '${managementGroup}' are disabled for profile '${profile.name}' (${method} request)`
+          : `blocked: tenant-scope writes are disabled for profile '${profile.name}' (${method} request)`,
       "SUBSCRIPTION_NOT_WRITABLE",
-      ["Writes are limited to this profile's subscriptions", "A human can find the details in README.md#writes"],
+      ["Writes are limited to the scopes this profile names", "A human can find the details in README.md#writes"],
     );
   }
 

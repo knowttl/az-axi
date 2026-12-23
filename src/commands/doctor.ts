@@ -171,7 +171,7 @@ async function inspect(
       type: identity?.type ?? (profile.auth === "token" ? "token" : "-"),
       subscriptions,
       workspaces: Object.keys(profile.workspaces ?? {}).join(",") || "(none)",
-      writes: writeStatus(profile.allowWrites, profile.writeSubscriptions).label,
+      writes: writeStatus(profile.allowWrites, profile.writeSubscriptions, profile).label,
       status,
       writeSubscriptions: profile.allowWrites === true ? profile.writeSubscriptions.join(",") : "(none)",
     },

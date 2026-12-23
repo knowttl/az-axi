@@ -104,7 +104,7 @@ describe("gate 3: subscription scope", () => {
     ).toThrowError(expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }));
   });
 
-  it("always blocks paths with no subscription segment in v1", () => {
+  it("blocks management-group and tenant paths unless the config file names that scope", () => {
     for (const path of [
       "/providers/Microsoft.Management/managementGroups/mg-demo",
       "/providers/Microsoft.Authorization/elevateAccess",
@@ -113,6 +113,36 @@ describe("gate 3: subscription scope", () => {
         expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
       );
     }
+  });
+
+  it("allows a management group named in writeManagementGroups, and only that one", () => {
+    const groups = writer({ writeManagementGroups: ["MG-Demo"] });
+    expect(enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo/providers/Microsoft.Authorization/policyAssignments/a"), "write", { execute: true })).toBe(true);
+    expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-other"), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining("management group 'mg-other'") }),
+    );
+    expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Authorization/elevateAccess"), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining("tenant-scope") }),
+    );
+  });
+
+  it("allows tenant-level paths only with writeTenant", () => {
+    const tenant = writer({ writeTenant: true });
+    expect(enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Authorization/roleDefinitions/r1"), "write", { execute: true })).toBe(true);
+    expect(() => enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
+    );
+  });
+
+  it("still applies the read-only override and profile opt-in to wider scopes", () => {
+    const groups = profile({ writeManagementGroups: ["mg-demo"], writeTenant: true });
+    expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write")).toThrowError(
+      expect.objectContaining({ code: "WRITES_DISABLED" }),
+    );
+    process.env[READ_ONLY_ENV] = "1";
+    expect(() => enforceGates(writer({ writeTenant: true }), request("arm", "PUT", "/providers/Microsoft.Authorization/roleDefinitions/r1"), "write")).toThrowError(
+      expect.objectContaining({ code: "WRITES_DISABLED" }),
+    );
   });
 
   it("beats the confirm gate", () => {

@@ -41,7 +41,7 @@ export function sessionSummary(argv: string[]): Record<string, unknown> {
     return {
       profile: profile.name,
       scope: scope.label,
-      writes: writeStatus(profile.allowWrites, profile.writeSubscriptions).label,
+      writes: writeStatus(profile.allowWrites, profile.writeSubscriptions, profile).label,
       version,
       help: [`Run \`az-axi${suffix}\` for the live dashboard`],
     };

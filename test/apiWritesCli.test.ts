@@ -27,7 +27,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function run(argv: string[], options: { readOnly?: string; scenario?: string } = {}) {
   const env: Record<string, string | undefined> = { ...process.env, AZ_AXI_CONFIG: join(dir, "config.json"),
-    AZ_AXI_ARM_TOKEN: "offline-api-write-test-token", AZ_AXI_PROFILE: "", AZ_AXI_TENANT: "",
+    AZ_AXI_ARM_TOKEN: "offline-api-write-test-token", AZ_AXI_GRAPH_TOKEN: "offline-api-write-test-token",
+    AZ_AXI_LOGS_TOKEN: "offline-api-write-test-token", AZ_AXI_PROFILE: "", AZ_AXI_TENANT: "",
     AZ_AXI_SUBSCRIPTION: "", AZ_AXI_WRITE_LOG: join(dir, "writes.log"),
     AZ_AXI_TEST_OUTCOME: options.scenario ?? "sync", AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl"),
     AZ_AXI_TEST_CAPTURE_BODY: "1", AZ_AXI_TEST_CAPTURE_URL: "1" };
@@ -130,8 +131,8 @@ describe("built api passthrough writes, offline only", () => {
 
   it.each([
     ["credential action", ["api", "POST", `${TARGET}/providers/Microsoft.Storage/storageAccounts/demo/listKeys`, "--api-version", "1"], "READ_ONLY"],
-    ["Graph write", ["api", "PATCH", "/v1.0/users/user1", "--resource", "graph", "--body", "{}"], "READ_ONLY"],
-    ["Log Analytics write", ["api", "PUT", "/v1/workspaces/w1", "--resource", "logs", "--body", "{}"], "READ_ONLY"],
+    ["Graph app password", ["api", "POST", "/v1.0/applications/app1/addPassword", "--resource", "graph", "--body", "{}"], "READ_ONLY"],
+    ["Graph Temporary Access Pass", ["api", "POST", "/v1.0/users/user1/authentication/temporaryAccessPassMethods", "--resource", "graph", "--body", "{}"], "READ_ONLY"],
     ["token sent to another host", ["api", "PATCH", `https://example.com${TARGET}`, "--api-version", "1", "--body", "{}"], "VALIDATION_ERROR"],
     ["retired --execute flag", ["api", "PATCH", TARGET, "--api-version", "1", "--execute"], "UNKNOWN_FLAG"],
     ["retired --confirm flag", ["api", "DELETE", TARGET, "--api-version", "1", "--confirm", "rg-demo"], "UNKNOWN_FLAG"],
@@ -140,5 +141,15 @@ describe("built api passthrough writes, offline only", () => {
     expect(result.status).toBe(2);
     expect(result.stdout).toContain(`code: ${code}`);
     expect(requests()).toEqual([]);
+  });
+
+  it.each([
+    ["graph", "https://graph.microsoft.com/v1.0/users/user1"],
+    ["logs", "https://api.loganalytics.io/v1/workspaces/w1"],
+  ])("sends a %s write to the service and passes its 403 on", (resource, url) => {
+    const result = run(["api", "PATCH", new URL(url).pathname, "--resource", resource, "--body", "{}", "--profile", "reader"], { scenario: "forbidden" });
+    expect(result.stdout).toContain("access denied: Insufficient privileges");
+    expect(result.status).not.toBe(0);
+    expect(requests()).toEqual([{ method: "PATCH", url, body: {} }]);
   });
 });

@@ -149,6 +149,10 @@ describe("allowWrites rules", () => {
       { auth: "az" as const, allowWrites: true },
       { auth: "az" as const, allowWrites: true, subscriptions: [] as string[] },
       { auth: "az" as const, allowWrites: "true" as unknown as boolean },
+      { auth: "az" as const, allowWrites: true, writeManagementGroups: [] as string[] },
+      { auth: "az" as const, allowWrites: true, writeManagementGroups: ["bad/name"] },
+      { auth: "az" as const, allowWrites: true, writeTenant: "true" as unknown as boolean },
+      { auth: "az" as const, allowWrites: true, writeTenant: false },
     ]) {
       let error: { code?: string; message?: string; suggestions?: string[] } | undefined;
       try {
@@ -175,6 +179,14 @@ describe("allowWrites rules", () => {
     expect(writeStatus(true, [SUB_A]).label).toBe("ENABLED for 1 subscription");
     expect(writeStatus(true, [SUB_A, SUB_B])).toEqual({ enabled: true, label: "ENABLED for 2 subscriptions" });
     expect(writeStatus(true, [])).toEqual({ enabled: false, label: "disabled (invalid configuration)" });
+    expect(writeStatus(true, [SUB_A], { writeManagementGroups: ["mg-demo"], writeTenant: true }).label).toBe("ENABLED for 1 subscription, 1 management group, the tenant");
+    expect(writeStatus(true, [], { writeManagementGroups: ["a", "b"] }).label).toBe("ENABLED for 2 management groups");
+  });
+
+  it("accepts a write profile scoped only to management groups or the tenant", () => {
+    for (const extra of [{ writeManagementGroups: ["mg-demo"] }, { writeTenant: true }]) {
+      expect(() => validateProfile("p", { auth: "az", allowWrites: true, ...extra })).not.toThrow();
+    }
   });
 
   it.each(["1", "true", "TRUE"])("$AZ_AXI_READ_ONLY=%s forces read-only over a write-enabled profile", (value) => {

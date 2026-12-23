@@ -38,6 +38,10 @@ export interface Profile {
   description?: string;
   /** Only ever set by hand-editing the config file; no az-axi command writes it. */
   allowWrites?: boolean;
+  /** Management groups named writes may target; hand-edited like allowWrites. */
+  writeManagementGroups?: string[];
+  /** Lets named writes target tenant-level scopes; hand-edited like allowWrites. */
+  writeTenant?: boolean;
 }
 
 export interface ConfigFile {
@@ -213,7 +217,7 @@ export function validateProfile(name: string, profile: Profile): void {
   };
   if (!PROFILE_NAME.test(name)) fail("invalid profile name", "Use 1-64 letters, digits, dash or underscore, starting with a letter or digit");
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) fail("must be an object", "Use a credential-standard profile");
-  const known = ["auth", "tenantId", "managementGroup", "subscriptions", "workspaces", "tokenEnv", "description", "allowWrites", ...CREDENTIAL_RESOURCES.map((resource) => `${resource}Token`)];
+  const known = ["auth", "tenantId", "managementGroup", "subscriptions", "workspaces", "tokenEnv", "description", "allowWrites", "writeManagementGroups", "writeTenant", ...CREDENTIAL_RESOURCES.map((resource) => `${resource}Token`)];
   for (const key of Object.keys(profile)) if (!known.includes(key)) fail(`unknown field '${key}'`, "Remove the field; secrets must use SecretRefs");
   for (const key of ["tenantId", "managementGroup", "description"] as const) {
     if (profile[key] !== undefined && typeof profile[key] !== "string") fail(`'${key}' must be a string`, "Fix the field type");
@@ -244,11 +248,15 @@ export function validateProfile(name: string, profile: Profile): void {
   }
   if (
     (profile.allowWrites !== undefined && typeof profile.allowWrites !== "boolean") ||
-    (profile.allowWrites === true && !profile.subscriptions?.length)
+    (profile.writeManagementGroups !== undefined && (!isStringArray(profile.writeManagementGroups) || profile.writeManagementGroups.some((name) => !MANAGEMENT_GROUP_NAME.test(name)))) ||
+    (profile.writeTenant !== undefined && typeof profile.writeTenant !== "boolean") ||
+    (profile.allowWrites === true && !profile.subscriptions?.length && !profile.writeManagementGroups?.length && profile.writeTenant !== true)
   ) {
     fail("has an invalid write configuration", "see README.md#writes");
   }
 }
+
+const MANAGEMENT_GROUP_NAME = /^[A-Za-z0-9_().-]{1,90}$/;
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -285,12 +293,18 @@ export function readOnlyForced(): boolean {
 export function writeStatus(
   allowWrites: boolean | undefined,
   writeSubscriptions: readonly string[],
+  wider: { writeManagementGroups?: readonly string[]; writeTenant?: boolean } = {},
 ): WriteStatus {
   if (readOnlyForced()) return { enabled: false, label: "disabled (AZ_AXI_READ_ONLY)" };
   if (allowWrites !== true) return { enabled: false, label: "disabled (default)" };
-  const count = writeSubscriptions.length;
-  if (count === 0) return { enabled: false, label: "disabled (invalid configuration)" };
-  return { enabled: true, label: `ENABLED for ${count} ${count === 1 ? "subscription" : "subscriptions"}` };
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const parts = [
+    ...(writeSubscriptions.length ? [plural(writeSubscriptions.length, "subscription", "subscriptions")] : []),
+    ...(wider.writeManagementGroups?.length ? [plural(wider.writeManagementGroups.length, "management group", "management groups")] : []),
+    ...(wider.writeTenant === true ? ["the tenant"] : []),
+  ];
+  if (parts.length === 0) return { enabled: false, label: "disabled (invalid configuration)" };
+  return { enabled: true, label: `ENABLED for ${parts.join(", ")}` };
 }
 
 export function tokenEnvFor(profile: Profile, resource: CredentialResource): string {

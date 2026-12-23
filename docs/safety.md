@@ -98,7 +98,7 @@ A human must hand-edit the intended profile with `"allowWrites": true` and a non
 Find the file with `az-axi config path`.
 Enabling named writes requires a valid profile edit outside az-axi.
 For direct ARM requests, see [REST passthrough writes](#rest-passthrough-writes).
-Writes are limited to ARM; Graph and Log Analytics support reads and reviewed queries only.
+Named writes target ARM; the `api` passthrough also sends Graph and Log Analytics writes, and the service decides what the identity may change.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
 The classifier also treats POST actions as secret when the final path segment starts with `list`, `regenerate`, `generate`, `get`, `retrieve`, `rotate` or `reset` and ends with `key`, `secret`, `credential`, `password` or `token` (singular or plural), or `sas`, with letters, digits or underscores allowed between the prefix and suffix.
 This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`.
@@ -110,7 +110,7 @@ For named write or destructive commands, gates run in order:
 
 1. The [read-only override](configuration.md#environment-variables) blocks previews and execution.
 2. The profile must permit writes.
-3. The target must belong to a subscription in the profile's configured list; flags and environment cannot widen it, and tenant/management-group writes are blocked.
+3. The target must be in a scope the config file names: a subscription in `subscriptions`, a management group in `writeManagementGroups`, or any tenant-level scope when `writeTenant` is `true`. Flags and environment cannot widen these lists.
 4. Without `--execute`, return a dry run without sending a write.
 5. Destructive execution also requires `--confirm <resource-name>` matching the percent-decoded name exactly; destructive POST actions use the name before the action segment.
 6. Execute only after these checks pass.
@@ -154,7 +154,7 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 
 #### REST passthrough writes
 
-`api` dispatches ARM writes directly with the supplied method, path and body, using the selected Azure identity's permissions.
+`api` dispatches ARM, Graph and Log Analytics writes directly with the supplied method, path, body and `--resource`, using the selected Azure identity's permissions.
 The write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling.
 `--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
 `--if-match <etag>` sends an `If-Match` header only for classified writes.
@@ -171,7 +171,7 @@ The passthrough applies these access checks before authentication:
 1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
-3. Writes to `--resource graph` or `--resource logs` are refused with `READ_ONLY`.
+3. Graph writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password single sign-on credentials, provisioning secrets, Temporary Access Passes and `reset`/`generate`-style credential actions.
 
 Tokens are sent only to the selected resource's HTTPS host.
 

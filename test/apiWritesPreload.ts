@@ -145,6 +145,9 @@ globalThis.fetch = async (url, init = {}) => {
   appendFileSync(process.env.AZ_AXI_TEST_REQUESTS!, JSON.stringify({ method, ifMatch: (init.headers as Record<string, string> | undefined)?.["If-Match"],
     ...(process.env.AZ_AXI_TEST_CAPTURE_URL === "1" ? { url: String(url) } : {}),
     ...(body !== undefined ? { body } : {}) }) + "\n");
+  if (scenario === "forbidden" || (scenario === "forbidden-write" && method !== "GET")) {
+    return json({ error: { code: "Authorization_RequestDenied", message: "Insufficient privileges to complete the operation." } }, 403);
+  }
   if (scenario === "deployment-created" && method === "PUT") {
     const path = new URL(url as string).pathname;
     return json(deploymentRecord(path), 201, {

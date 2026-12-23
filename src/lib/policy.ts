@@ -48,6 +48,23 @@ export const SECRET_ACTIONS: readonly string[] = [
 
 export const SECRET_PARAMETER_ACTIONS: readonly string[] = ["createQueryKey", "regenerateAdminKey"];
 
+/**
+ * Microsoft Graph writes that create, store or return a credential: app and
+ * service principal passwords, keys and signing certificates, federated
+ * identity credentials, password single sign-on credentials, provisioning
+ * secrets and Temporary Access Passes. Matched on any path segment.
+ */
+export const GRAPH_CREDENTIAL_SEGMENTS: readonly string[] = [
+  "addPassword",
+  "addKey",
+  "addTokenSigningCertificate",
+  "federatedIdentityCredentials",
+  "createPasswordSingleSignOnCredentials",
+  "updatePasswordSingleSignOnCredentials",
+  "temporaryAccessPassMethods",
+  "secrets",
+];
+
 /** POST actions that destroy or disrupt a resource (final path segment, case-insensitive). */
 export const DESTRUCTIVE_ACTIONS: readonly string[] = [
   "delete",
@@ -78,6 +95,7 @@ export const PROTECTED_AUTHORIZATION_TYPES: readonly string[] = [
 
 const lower = (values: readonly string[]) => new Set(values.map((v) => v.toLowerCase()));
 const SECRET_SET = lower(SECRET_ACTIONS);
+const GRAPH_CREDENTIAL_SET = lower(GRAPH_CREDENTIAL_SEGMENTS);
 const SECRET_PARAMETER_SET = lower(SECRET_PARAMETER_ACTIONS);
 const DESTRUCTIVE_SET = lower(DESTRUCTIVE_ACTIONS);
 const PROTECTED_SET = lower(PROTECTED_AUTHORIZATION_TYPES);
@@ -194,6 +212,7 @@ export function classifyRequest({ resource, method, path }: RequestShape): Reque
   if (verb === "GET" || verb === "HEAD") return "read";
   const s = segmentsOf(path);
   const last = s[s.length - 1] ?? "";
+  if (resource === "graph" && s.some((segment) => GRAPH_CREDENTIAL_SET.has(segment) || CREDENTIAL_ACTION.test(segment))) return "secret";
   if (verb === "POST") {
     if (isQueryPost(resource, s)) return "query";
     if (resource === "arm" && isSentinelIncidentRelatedRead(s)) return "query";
@@ -213,27 +232,17 @@ export function classifyRequest({ resource, method, path }: RequestShape): Reque
 }
 
 /**
- * Boundaries no profile or flag can move: credential-returning actions are never
- * sent, and az-axi writes to ARM only. Hints never mention how writes are enabled.
+ * The boundary no profile or flag can move: actions that create or return
+ * credentials are never sent. Hints never mention how writes are enabled.
  */
 export function assertReadOnlyBoundary(request: RequestShape, cls: RequestClass): void {
   if (cls === "secret") {
     throw new AxiError(
-      `blocked: ${request.method.toUpperCase()} ${segmentsOf(request.path).at(-1)} returns credentials`,
+      `blocked: ${request.method.toUpperCase()} ${segmentsOf(request.path).at(-1)} creates or returns credentials`,
       "READ_ONLY",
       [
-        "az-axi never calls actions that return keys, secrets or credentials",
+        "az-axi never calls actions that create or return keys, secrets or credentials",
         "Use the Azure portal or the Azure CLI for these",
-      ],
-    );
-  }
-  if (request.resource !== "arm" && cls !== "read" && cls !== "query") {
-    throw new AxiError(
-      `blocked: ${request.method.toUpperCase()} requests to ${request.resource} are not supported`,
-      "READ_ONLY",
-      [
-        `az-axi only reads from ${request.resource}`,
-        "Writes are limited to Azure Resource Manager (--resource arm)",
       ],
     );
   }
