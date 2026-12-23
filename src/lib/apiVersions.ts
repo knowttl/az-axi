@@ -87,18 +87,6 @@ export const STORAGE_ACCOUNTS = "2025-06-01";
 export const RESOURCE_GRAPH_RESOURCES = "2024-04-01";
 
 /**
- * Role Assignments - List For Scope (`GET /{scope}/providers/Microsoft.Authorization/roleAssignments`).
- * Only used as a fallback when Resource Graph is not enough.
- *
- * Value: 2022-04-01. Newer stable: none (2022-04-01 is the newest stable folder).
- * Spec: authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/authorization-RoleAssignmentsCalls.json
- * Docs: https://learn.microsoft.com/en-us/rest/api/authorization/role-assignments/list-for-scope
- * Verified: 2026-10-01
- * Reason: newest stable; `RoleAssignments_ListForScope` and `RoleAssignments_ListForSubscription` present.
- */
-export const ROLE_ASSIGNMENTS = "2022-04-01";
-
-/**
  * Activity Logs - List
  * (`GET /subscriptions/{id}/providers/Microsoft.Insights/eventtypes/management/values`).
  *
@@ -291,8 +279,7 @@ export const POLICY_STATES = "2024-10-01";
  * denyAssignments[/{denyAssignmentId}]`). There is no dedicated Azure CLI group
  * for deny assignments; the spelling follows the ARM resource type.
  *
- * Value: 2022-04-01. Newer stable: none (2022-04-01 is the newest stable folder,
- * the same family as ROLE_ASSIGNMENTS).
+ * Value: 2022-04-01. Newer stable: none (2022-04-01 is the newest stable folder).
  * Spec: authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/
  * (authorization-DenyAssignmentCalls.json).
  * Docs: https://learn.microsoft.com/en-us/rest/api/authorization/deny-assignments/get?view=rest-authorization-2022-04-01
@@ -311,7 +298,7 @@ export const DENY_ASSIGNMENTS = "2022-04-01";
  * carries built-ins alongside customs) or the tenant root for built-ins by ID.
  *
  * Value: 2022-04-01. Newer stable: none (2022-04-01 is the newest stable folder,
- * the same family as ROLE_ASSIGNMENTS and DENY_ASSIGNMENTS).
+ * the same family as DENY_ASSIGNMENTS).
  * Spec: authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/
  * (authorization-RoleDefinitionsCalls.json).
  * Docs: https://learn.microsoft.com/en-us/rest/api/authorization/role-definitions/list?view=rest-authorization-2022-04-01
@@ -422,28 +409,6 @@ export const COMPUTE = "2024-11-01";
  * actions are separate operations and are never constructed.
  */
 export const COMPUTE_DISKS = "2024-03-02";
-
-/**
- * Deployments - What If, used by deployment dry runs
- * (`POST .../providers/Microsoft.Resources/deployments/{name}/whatIf` at resource group
- * and subscription scope).
- *
- * Value: 2026-06-01. Newer stable: none (2026-06-01 is the newest folder).
- * Spec: resources/resource-manager/Microsoft.Resources/deployments/stable/2026-06-01/deployments.json
- * Docs: https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if
- * and https://learn.microsoft.com/en-us/rest/api/resources/deployments/what-if-at-subscription-scope
- * Verified: 2026-10-01
- * Reason: newest stable. Paths confirmed (`Deployments_WhatIf` at
- * `/subscriptions/{id}/resourcegroups/{rg}/providers/Microsoft.Resources/deployments/{name}/whatIf`,
- * `Deployments_WhatIfAtSubscriptionScope` at
- * `/subscriptions/{id}/providers/Microsoft.Resources/deployments/{name}/whatIf`). Compared with
- * 2025-04-01 the what-if request and `WhatIfChange` response only gain optional fields
- * (`resourcePredictions`, `resourceType`), and `ChangeType` is unchanged (Create, Delete,
- * Ignore, Deploy, NoChange, Modify, Unsupported). Whether the live service already accepts this
- * version is an owner-run check (`az provider show --namespace Microsoft.Resources`); fall back
- * to 2025-04-01 if it does not.
- */
-export const DEPLOYMENTS_WHAT_IF = "2026-06-01";
 
 /**
  * Log Analytics query (`POST https://api.loganalytics.io/v1/workspaces/{workspaceId}/query`,
