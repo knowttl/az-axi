@@ -1,15 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { skillMarkdown } from "../dist/lib/skill.js";
-import { commandListMarkdown } from "../dist/lib/registry.js";
+import { commandEffectsDocument, commandListMarkdown } from "../dist/lib/registry.js";
 
 const HELP = {
   usage: "node scripts/skill.ts [--check | --help]",
-  description: "Generate skills/az-axi/SKILL.md and the docs/commands.md table from the CLI's own description and leaf registry. No network, no Azure access.",
+  description: "Generate skills/az-axi/SKILL.md, command-effects.json and the docs/commands.md table from the CLI's own description and leaf registry. No network, no Azure access.",
   flags: ["--check: refuse a stale skill without writing", "--help: print this reference"],
   examples: ["node scripts/skill.ts", "node scripts/skill.ts --check"],
 };
 const SKILL_FILE = new URL("../skills/az-axi/SKILL.md", import.meta.url);
 const COMMANDS_FILE = new URL("../docs/commands.md", import.meta.url);
+const EFFECTS_FILE = new URL("../command-effects.json", import.meta.url);
 
 function help() {
   return [
@@ -40,9 +41,11 @@ const registryBlock = /<!-- command-registry:start -->[\s\S]*?<!-- command-regis
 if (!registryBlock.test(commands)) throw new Error("docs/commands.md is missing command registry markers");
 const expectedCommands = commands.replace(registryBlock,
   `<!-- command-registry:start -->\n${normalizeEol(commandListMarkdown())}\n<!-- command-registry:end -->`);
+const effects = commandEffectsDocument();
+const readOptional = (file: URL) => { try { return normalizeEol(readFileSync(file, "utf8")); } catch { return undefined; } };
 if (args[0] === "--check") {
   const actual = normalizeEol(readFileSync(SKILL_FILE, "utf8"));
-  if (actual !== expected || commands !== expectedCommands) {
+  if (actual !== expected || commands !== expectedCommands || readOptional(EFFECTS_FILE) !== effects) {
     process.stderr.write("error: skill or command reference is stale; run `node scripts/skill.ts` to regenerate\n");
     process.exit(1);
   }
@@ -50,5 +53,6 @@ if (args[0] === "--check") {
 } else {
   writeFileSync(SKILL_FILE, expected);
   writeFileSync(COMMANDS_FILE, expectedCommands);
-  process.stdout.write("wrote skills/az-axi/SKILL.md and docs/commands.md registry table\n");
+  writeFileSync(EFFECTS_FILE, effects);
+  process.stdout.write("wrote skills/az-axi/SKILL.md, command-effects.json and docs/commands.md registry table\n");
 }

@@ -94,11 +94,12 @@ Unknown versions, handlers and operations never become reads based on a verb or 
 ### Writes
 
 **Named write commands are disabled by default, including previews.**
-A human must hand-edit the intended profile with `"allowWrites": true` and a non-empty `subscriptions` list.
+A human must hand-edit the intended profile with `"allowWrites": true` and at least one write scope: a non-empty `subscriptions` list, `writeManagementGroups` or `writeTenant`.
 Find the file with `az-axi config path`.
 Enabling named writes requires a valid profile edit outside az-axi.
-For direct ARM requests, see [REST passthrough writes](#rest-passthrough-writes).
-Writes are limited to ARM; Graph and Log Analytics support reads and reviewed queries only.
+For direct requests to ARM, Graph and Log Analytics, see [REST passthrough writes](#rest-passthrough-writes).
+Named writes target ARM.
+The `api` passthrough also sends Graph and Log Analytics writes when the profile has `allowWrites`, and the service decides what the identity may change.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
 The classifier also treats POST actions as secret when the final path segment starts with `list`, `regenerate`, `generate`, `get`, `retrieve`, `rotate` or `reset` and ends with `key`, `secret`, `credential`, `password` or `token` (singular or plural), or `sas`, with letters, digits or underscores allowed between the prefix and suffix.
 This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`.
@@ -110,7 +111,7 @@ For named write or destructive commands, gates run in order:
 
 1. The [read-only override](configuration.md#environment-variables) blocks previews and execution.
 2. The profile must permit writes.
-3. The target must belong to a subscription in the profile's configured list; flags and environment cannot widen it, and tenant/management-group writes are blocked.
+3. The target must be in a scope the config file names: a subscription in `subscriptions`, a management group in `writeManagementGroups`, or any tenant-level scope when `writeTenant` is `true`. Flags and environment cannot widen these lists.
 4. Without `--execute`, return a dry run without sending a write.
 5. Destructive execution also requires `--confirm <resource-name>` matching the percent-decoded name exactly; destructive POST actions use the name before the action segment.
 6. Execute only after these checks pass.
@@ -134,10 +135,10 @@ Destructive operations also need confirmation; an NSG Deny rule can cut live tra
 | `security alert update` (legacy `defender alerts update`) | One explicit subscription ID, location and alert name; status `dismiss`, `resolve` or `activate`; bodyless POST | Matching status is a no-op; explicit `--if-match` is forwarded but the API documents no ETag guarantee |
 | `sentinel incident update` | One explicit subscription ID and incident selected by name/GUID/number with workspace selectors, or full `--ids`; updates status, severity, owner or classification through GET-merge-PUT | Unchanged incident is a no-op; `--if-match` pins a reviewed ETag when supported, otherwise the fresh read's ETag is used when available |
 | `sentinel incident comment create` | One explicit subscription ID, incident selected with `--incident-id` and workspace selectors or `--ids`, plus `--message`; appends one comment | Every invocation generates a new GUID, including execution after preview; repeating execution adds another comment |
-| `tag update` | One exact resource/group `--resource-id` and explicit subscription ID; `merge` adds/overwrites named tags, `delete` removes names; `replace` is refused | Unchanged tags are a no-op; missing tags preview creation for merge or a no-op for delete; reviewed/fresh ETags are used when available but the API documents no guarantee |
+| `tag update` | One exact resource/group `--resource-id` and an explicit subscription ID, or `--management-group <name>` for a scope under it; `merge` adds/overwrites named tags, `delete` removes names; `replace` is refused | Unchanged tags are a no-op; missing tags preview creation for merge or a no-op for delete; reviewed/fresh ETags are used when available but the API documents no guarantee |
 | `network nsg rule create` | One existing NSG selected by `--nsg-name` plus resource group, or NSG `--ids`; explicit subscription ID, new rule name and priority 100-4096; Deny only | Existing name or priority is refused; best-effort child PUT, with no conditional header or `--if-match` support |
 
-Native writes require an explicit subscription ID, not a name or implicit profile/environment scope.
+Named writes require an explicit subscription ID, or a management group name for `tag update`, not a subscription name or implicit profile/environment scope.
 Sentinel closing requires classification, and concrete classification requires a reason; use leaf help for allowed values.
 Tag names match case-insensitively; conflicting values are refused, and delete ignores supplied values.
 For `merge`, tag values containing `***redacted***` are refused in both previews and execution; replace redacted hints with the original value, which must not contain the marker.
@@ -154,8 +155,10 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 
 #### REST passthrough writes
 
-`api` dispatches ARM writes directly with the supplied method, path and body, using the selected Azure identity's permissions.
-The write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling.
+`api` dispatches ARM, Graph and Log Analytics writes directly with the supplied method, path, body and `--resource`, using the selected Azure identity's permissions.
+An ARM write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling, as before.
+A Graph or Log Analytics write needs the profile's existing `allowWrites: true` and otherwise bypasses the same steps.
+The owner has not decided whether writes are on by default, so this is held as one line, `API_WRITES_NEED_ALLOW_WRITES` in the [gates](../src/lib/gates.ts), to change when that decision is made.
 `--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
 `--if-match <etag>` sends an `If-Match` header only for classified writes.
 If `api` reports `PRECONDITION_FAILED`, GET the resource again and review its current state and ETag before retrying.
@@ -171,7 +174,17 @@ The passthrough applies these access checks before authentication:
 1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
-3. Writes to `--resource graph` or `--resource logs` are refused with `READ_ONLY`.
+3. Graph and Log Analytics writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password changes, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), Temporary Access Passes, key listings and `reset`/`generate`-style credential actions.
+   A body with `passwordCredentials`, `keyCredentials`, `passwordProfile` or their singular forms at any depth is refused the same way.
+   Credential routes stay blocked until the owner decides how tools treat secrets.
+4. A Graph or Log Analytics `$batch` is as severe as its most severe part, and every part goes through the same classification.
+   A batch that cannot be read completely, for example one whose part has no method, an absolute URL or a non-JSON body, is refused with `VALIDATION_ERROR`.
+5. A Graph or Log Analytics write needs the profile's `allowWrites: true`, refused otherwise with `WRITES_DISABLED`.
+
+Every path, for `api`, named commands and their gates, is read one way.
+Each segment is decoded once and compared without case, and actions also drop a `microsoft.<service>.` namespace prefix and trailing parentheses, so `microsoft.graph.addPassword()` is `addPassword`.
+Double slashes, `.` and `..` segments, encoded slashes, control characters and a segment still percent-encoded after one decode are refused with `VALIDATION_ERROR` before the URL is built.
+The client builds the URL from that same reading, so a scope gate and the request cannot disagree about the subscription or management group.
 
 Tokens are sent only to the selected resource's HTTPS host.
 

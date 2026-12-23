@@ -276,7 +276,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     defender,
     score,
     exposure,
-    writes: writeStatus(profile.allowWrites, profile.writeSubscriptions).label,
+    writes: writeStatus(profile.allowWrites, profile.writeSubscriptions, profile).label,
     writeSubscriptions: profile.allowWrites === true ? profile.writeSubscriptions : [],
     readOnly: { set: process.env.AZ_AXI_READ_ONLY !== undefined, forced: readOnlyForced() },
     writeLog: collapseHomeDirectory(resolveWriteLogPath()),

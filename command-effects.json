@@ -1,0 +1,515 @@
+{
+  "generatedBy": "scripts/skill.ts",
+  "tool": "az-axi",
+  "effects": {
+    "read": "Reads Azure data only",
+    "write": "Can change Azure, Microsoft Graph or Log Analytics state",
+    "dynamic": "Resolved per call from the HTTP method and path",
+    "local": "Makes no Azure request"
+  },
+  "commands": [
+    {
+      "command": "auth status",
+      "effect": "read"
+    },
+    {
+      "command": "home",
+      "effect": "read"
+    },
+    {
+      "command": "setup hooks",
+      "effect": "local"
+    },
+    {
+      "command": "doctor",
+      "effect": "read"
+    },
+    {
+      "command": "config init",
+      "effect": "local"
+    },
+    {
+      "command": "config list",
+      "effect": "local"
+    },
+    {
+      "command": "profile list",
+      "effect": "local"
+    },
+    {
+      "command": "config path",
+      "effect": "local"
+    },
+    {
+      "command": "sub list",
+      "effect": "read"
+    },
+    {
+      "command": "account list",
+      "effect": "read"
+    },
+    {
+      "command": "account show",
+      "effect": "read"
+    },
+    {
+      "command": "monitor log-analytics workspace list",
+      "effect": "read"
+    },
+    {
+      "command": "monitor log-analytics workspace show",
+      "effect": "read"
+    },
+    {
+      "command": "monitor metrics alert list",
+      "effect": "read"
+    },
+    {
+      "command": "monitor metrics alert show",
+      "effect": "read"
+    },
+    {
+      "command": "monitor action-group list",
+      "effect": "read"
+    },
+    {
+      "command": "monitor action-group show",
+      "effect": "read"
+    },
+    {
+      "command": "monitor diagnostic-settings list",
+      "effect": "read"
+    },
+    {
+      "command": "monitor diagnostic-settings show",
+      "effect": "read"
+    },
+    {
+      "command": "monitor metrics list",
+      "effect": "read"
+    },
+    {
+      "command": "group list",
+      "effect": "read"
+    },
+    {
+      "command": "group show",
+      "effect": "read"
+    },
+    {
+      "command": "resource list",
+      "effect": "read"
+    },
+    {
+      "command": "resource show",
+      "effect": "read"
+    },
+    {
+      "command": "tag update",
+      "effect": "write",
+      "note": "Subscription or management-group scope the profile names"
+    },
+    {
+      "command": "graph query",
+      "effect": "read"
+    },
+    {
+      "command": "rg query",
+      "effect": "read"
+    },
+    {
+      "command": "rbac list",
+      "effect": "read"
+    },
+    {
+      "command": "role assignment list",
+      "effect": "read"
+    },
+    {
+      "command": "activity list",
+      "effect": "read"
+    },
+    {
+      "command": "monitor activity-log list",
+      "effect": "read"
+    },
+    {
+      "command": "defender alerts",
+      "effect": "read"
+    },
+    {
+      "command": "security alert list",
+      "effect": "read"
+    },
+    {
+      "command": "defender alerts get",
+      "effect": "read"
+    },
+    {
+      "command": "security pricing list",
+      "effect": "read"
+    },
+    {
+      "command": "security pricing show",
+      "effect": "read"
+    },
+    {
+      "command": "security sub-assessment list",
+      "effect": "read"
+    },
+    {
+      "command": "security sub-assessment show",
+      "effect": "read"
+    },
+    {
+      "command": "security alert update",
+      "effect": "write"
+    },
+    {
+      "command": "defender alerts update",
+      "effect": "write"
+    },
+    {
+      "command": "defender assessments",
+      "effect": "read"
+    },
+    {
+      "command": "defender score",
+      "effect": "read"
+    },
+    {
+      "command": "security secure-scores list",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident list",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident show",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident bundle",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident list-alert",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident list-entity",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel incident update",
+      "effect": "write"
+    },
+    {
+      "command": "sentinel incident comment create",
+      "effect": "write"
+    },
+    {
+      "command": "sentinel alert-rule list",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel alert-rule show",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel data-connector list",
+      "effect": "read"
+    },
+    {
+      "command": "sentinel data-connector show",
+      "effect": "read"
+    },
+    {
+      "command": "exposure",
+      "effect": "read"
+    },
+    {
+      "command": "monitor log-analytics query",
+      "effect": "read"
+    },
+    {
+      "command": "logs query",
+      "effect": "read"
+    },
+    {
+      "command": "api",
+      "effect": "dynamic",
+      "note": "GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides"
+    },
+    {
+      "command": "op status",
+      "effect": "read"
+    },
+    {
+      "command": "az group show",
+      "effect": "read"
+    },
+    {
+      "command": "storage container list",
+      "effect": "read"
+    },
+    {
+      "command": "storage container show",
+      "effect": "read"
+    },
+    {
+      "command": "storage blob list",
+      "effect": "read"
+    },
+    {
+      "command": "storage blob show",
+      "effect": "read"
+    },
+    {
+      "command": "keyvault secret list",
+      "effect": "read"
+    },
+    {
+      "command": "keyvault key list",
+      "effect": "read"
+    },
+    {
+      "command": "keyvault certificate list",
+      "effect": "read"
+    },
+    {
+      "command": "acr repository list",
+      "effect": "read"
+    },
+    {
+      "command": "acr repository show-tags",
+      "effect": "read"
+    },
+    {
+      "command": "acr manifest show-metadata",
+      "effect": "read"
+    },
+    {
+      "command": "network nsg list",
+      "effect": "read"
+    },
+    {
+      "command": "network nsg show",
+      "effect": "read"
+    },
+    {
+      "command": "network nsg rule create",
+      "effect": "write",
+      "note": "Destructive: a Deny rule can cut live traffic, needs --confirm"
+    },
+    {
+      "command": "network nic list",
+      "effect": "read"
+    },
+    {
+      "command": "network nic show",
+      "effect": "read"
+    },
+    {
+      "command": "network vnet list",
+      "effect": "read"
+    },
+    {
+      "command": "network vnet show",
+      "effect": "read"
+    },
+    {
+      "command": "network public-ip list",
+      "effect": "read"
+    },
+    {
+      "command": "network public-ip show",
+      "effect": "read"
+    },
+    {
+      "command": "network private-endpoint list",
+      "effect": "read"
+    },
+    {
+      "command": "network private-endpoint show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns zone list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns zone show",
+      "effect": "read"
+    },
+    {
+      "command": "policy assignment list",
+      "effect": "read"
+    },
+    {
+      "command": "policy assignment show",
+      "effect": "read"
+    },
+    {
+      "command": "policy definition list",
+      "effect": "read"
+    },
+    {
+      "command": "policy definition show",
+      "effect": "read"
+    },
+    {
+      "command": "policy set-definition list",
+      "effect": "read"
+    },
+    {
+      "command": "policy set-definition show",
+      "effect": "read"
+    },
+    {
+      "command": "policy state list",
+      "effect": "read"
+    },
+    {
+      "command": "lock list",
+      "effect": "read"
+    },
+    {
+      "command": "lock show",
+      "effect": "read"
+    },
+    {
+      "command": "deny-assignment list",
+      "effect": "read"
+    },
+    {
+      "command": "deny-assignment show",
+      "effect": "read"
+    },
+    {
+      "command": "role definition list",
+      "effect": "read"
+    },
+    {
+      "command": "role definition show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set a list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set a show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set aaaa list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set aaaa show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set caa list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set caa show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set cname list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set cname show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set mx list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set mx show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set ns list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set ns show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set ptr list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set ptr show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set soa list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set soa show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set srv list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set srv show",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set txt list",
+      "effect": "read"
+    },
+    {
+      "command": "network dns record-set txt show",
+      "effect": "read"
+    },
+    {
+      "command": "vm list",
+      "effect": "read"
+    },
+    {
+      "command": "vm show",
+      "effect": "read"
+    },
+    {
+      "command": "vm get-instance-view",
+      "effect": "read"
+    },
+    {
+      "command": "vmss list",
+      "effect": "read"
+    },
+    {
+      "command": "vmss show",
+      "effect": "read"
+    },
+    {
+      "command": "vmss get-instance-view",
+      "effect": "read"
+    },
+    {
+      "command": "disk list",
+      "effect": "read"
+    },
+    {
+      "command": "disk show",
+      "effect": "read"
+    }
+  ]
+}

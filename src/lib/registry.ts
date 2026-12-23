@@ -371,12 +371,12 @@ export const SENTINEL_COMMENT_HELP = [
 ].join("\n");
 
 export const TAG_UPDATE_HELP = [
-  "az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]",
-  "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted.",
-  "--resource-id takes one exact ARM ID for a resource or resource group in that subscription. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.",
+  "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]",
+  "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted. --management-group instead names one management group.",
+  "--resource-id takes one exact ARM ID: a resource or resource group in that subscription, or the management group itself or a scope under it. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.",
   "--operation merge adds the named tags or overwrites their values; --operation delete removes the named tags. replace is refused: it rewrites the whole tag set.",
   "--tags takes individual k=v arguments after one flag or repeated flags; values retain commas, spaces and additional equals signs. Names are case-insensitive and conflicting values for one name are refused. Delete matches by name; supplied values are ignored and sent as null. Merge values containing ***redacted*** and delete values equal to ***redacted*** are refused: re-supply the real value instead of pasting a redacted hint.",
-  "Writes require the existing profile permission and subscription allowlist. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).",
+  "Writes require the existing profile permission and a write scope the profile names. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).",
   "Nothing to change: no-op. Merge on untagged scope previews creation; delete on missing tags is a no-op.",
   "--if-match pins a reviewed ETag; without it execution uses the fresh re-read ETag when the service returns one. The Tags API documents no ETag guarantee.",
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log and approval hook apply.",
@@ -423,7 +423,7 @@ const HELP_FOOTER = [
   "",
   "Selector flags on every command: --profile, --tenant, --subscription a,b, --management-group, --config.",
   "Output: TOON on stdout. --full disables truncation, --fields a,b limits list columns, --limit N caps rows.",
-  "Named commands read by default and gate their writes; api sends ARM writes directly. $AZ_AXI_READ_ONLY=1 refuses every write.",
+  "Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.",
 ];
 
 const HELP_TEXT = {
@@ -445,7 +445,7 @@ const HELP_TEXT = {
   az: AZ_HELP,
   group: ["az-axi group list", "az-axi group show --name <group> --subscription <id>", LEAF_HELP["group list"], LEAF_HELP["group show"]].join("\n"),
   resource: ["az-axi resource list", "az-axi resource show --ids <ARM-id>", LEAF_HELP["resource list"], LEAF_HELP["resource show"]].join("\n"),
-  tag: ["az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", LEAF_HELP["tag update"]].join("\n"),
+  tag: ["az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", LEAF_HELP["tag update"]].join("\n"),
   home: [
     "az-axi                                   # dashboard: profile, identity, subscriptions, alerts, score, exposure, writes",
     "az-axi home                              # same as above",
@@ -575,14 +575,14 @@ const HELP_TEXT = {
     "         [--query 'k=v&k2=v2'] [--body '<json>' | --body-file <path>] [--raw] [--all] [--if-match <etag>]",
     "az-axi api /subscriptions --api-version 2022-12-01",
     "",
-    "Raw REST passthrough for any read, query or ARM write. Paths are relative to the host root.",
+    "Raw REST passthrough for any read, query or write to ARM, Graph or Log Analytics. Paths are relative to the host root.",
     "--api-version is required for arm when the path has no api-version query parameter.",
     "JSON body: use --body, --body-file, or piped stdin (exactly one source). Empty stdin means no body; invalid JSON is refused before requests.",
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
-    "ARM writes (POST, PUT, PATCH, DELETE) are sent once as given: no profile opt-in, preview, --confirm or write log.",
+    "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. ARM writes need no profile opt-in. Graph and Log Analytics writes need the profile's allowWrites. The service decides what the identity may change.",
     "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
-    "$AZ_AXI_READ_ONLY=1 refuses every write. Credential-returning actions and graph or logs writes are always refused.",
+    "$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.",
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",
     "az-axi api PATCH <resource-path> --api-version <v> < body.json",
@@ -653,6 +653,35 @@ export const TOP_LEVEL_HELP = [
 ].join("\n");
 
 /** Static agent command list, checked against the committed skill by the offline suite. */
+/** Leaves that make no Azure request: they read or write local files only. */
+const LOCAL_LEAVES = new Set(["config init", "config list", "config path", "setup hooks"]);
+const EFFECT_NOTES: Readonly<Record<string, string>> = {
+  api: "GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides",
+  "network nsg rule create": "Destructive: a Deny rule can cut live traffic, needs --confirm",
+  "tag update": "Subscription or management-group scope the profile names",
+};
+
+/** The machine-readable effect of every command and alias, from the runtime-enforced registry effects. */
+export function commandEffectsDocument(): string {
+  const effectOf = (leaf: CommandLeaf): string =>
+    LOCAL_LEAVES.has(leaf.path) ? "local" : leaf.effect === "destructive" ? "write" : leaf.effect;
+  return `${JSON.stringify({
+    generatedBy: "scripts/skill.ts",
+    tool: "az-axi",
+    effects: {
+      read: "Reads Azure data only",
+      write: "Can change Azure, Microsoft Graph or Log Analytics state",
+      dynamic: "Resolved per call from the HTTP method and path",
+      local: "Makes no Azure request",
+    },
+    commands: COMMAND_LEAVES.flatMap((leaf: CommandLeaf) => [leaf.path, ...leaf.aliases ?? []].map((command) => ({
+      command,
+      effect: effectOf(leaf),
+      ...(EFFECT_NOTES[leaf.path] === undefined ? {} : { note: EFFECT_NOTES[leaf.path] }),
+    }))),
+  }, null, 2)}\n`;
+}
+
 export function commandListMarkdown(): string {
   return [
     "| Command | Capability | Azure effect |",

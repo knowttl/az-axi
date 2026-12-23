@@ -183,15 +183,16 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const profile = profileFromArgs(args);
   const url = buildUrl({ resource, path, query, apiVersion });
   const requestUrl = new URL(url);
-  const cls = classifyRequest({ resource, method, path: requestUrl.pathname });
-  const isWrite = resource === "arm" && (cls === "write" || cls === "destructive");
+  const cls = classifyRequest({ resource, method, path: requestUrl.pathname, body });
+  const classifiedWrite = cls === "write" || cls === "destructive";
+  const isWrite = resource === "arm" && classifiedWrite;
 
   const first = await sendPassthroughRequest<unknown>(profile, {
     method,
     resource,
     path: url,
     body,
-    ifMatch: isWrite ? flagText(args, "if-match") : undefined,
+    ifMatch: classifiedWrite ? flagText(args, "if-match") : undefined,
     raw: rawFlag,
   });
   const acceptedWrite = isWrite && (first.status === 201 || first.status === 202);

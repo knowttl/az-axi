@@ -23,6 +23,7 @@ export function useOfflineHttp() {
     vi.stubEnv("AZ_AXI_WRITE_LOG", join(dir, "writes.log"));
     vi.stubEnv("AZ_AXI_ARM_TOKEN", "offline-arm-token");
     vi.stubEnv("AZ_AXI_GRAPH_TOKEN", "offline-graph-token");
+    vi.stubEnv("AZ_AXI_LOGS_TOKEN", "offline-logs-token");
     const stdin = vi.spyOn(process, "stdin", "get").mockImplementation(() => Readable.from([]) as typeof process.stdin);
     restoreStdin = () => stdin.mockRestore();
     fetchMock.mockReset().mockImplementation(async () => { throw new Error("unexpected HTTP request"); });

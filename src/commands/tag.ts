@@ -15,6 +15,7 @@ import { executeWrite } from "../lib/execute.js";
 import { enforceGates } from "../lib/gates.js";
 import { parseTimeoutFlag } from "../lib/lro.js";
 import { assertReadOnlyBoundary, classifyRequest } from "../lib/policy.js";
+import { canonicalSegments } from "../lib/requestPath.js";
 import { REDACTED, redact } from "../lib/redact.js";
 import { commandMeta, TAG_UPDATE_FLAGS } from "../lib/registry.js";
 import { shortenResourceId } from "../lib/scope.js";
@@ -23,8 +24,7 @@ import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 export const meta = commandMeta("tag");
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SUBSCRIPTION_SEGMENT = /^\/subscriptions\/([^/?#]+)/i;
-const TAGS_WRAPPER = /\/providers\/microsoft\.resources\/tags(?:\/|$)/i;
+
 const OPERATIONS = { merge: "Merge", delete: "Delete" } as const;
 type Operation = (typeof OPERATIONS)[keyof typeof OPERATIONS];
 const PROTECTION =
@@ -43,13 +43,26 @@ function invalid(message: string): never {
   throw new AxiError(message, "VALIDATION_ERROR", ["Run `az-axi tag update --help`"]);
 }
 
-/** Exactly one explicit subscription GUID: names and implicit env/profile scope are refused. */
-function explicitSubscription(args: ParsedArgs): string {
-  if (flagText(args, "management-group")) {
-    throw new AxiError("tag updates require one subscription, not a management group", "VALIDATION_ERROR", [
-      "Pass --subscription <id>",
-    ]);
+type TagParent = { kind: "subscription" | "management-group"; id: string };
+
+/**
+ * Exactly one explicit parent: a subscription GUID, or a management group
+ * name for a scope under that management group. Names, batches and implicit
+ * env/profile scope are refused.
+ */
+function explicitParent(args: ParsedArgs): TagParent {
+  const managementGroup = flagText(args, "management-group");
+  if (managementGroup !== undefined) {
+    if (flagList(args, "subscription") !== undefined) {
+      throw new AxiError("pass either --subscription or --management-group, not both", "VALIDATION_ERROR", ["Run `az-axi tag update --help`"]);
+    }
+    if (!/^[A-Za-z0-9_().-]{1,90}$/.test(managementGroup)) invalid("--management-group must be one management group name");
+    return { kind: "management-group", id: managementGroup };
   }
+  return { kind: "subscription", id: explicitSubscription(args) };
+}
+
+function explicitSubscription(args: ParsedArgs): string {
   const subs = flagList(args, "subscription");
   if (subs?.length !== 1 || !GUID.test(subs[0]!)) {
     throw new AxiError("tag updates require exactly one explicit subscription ID", "VALIDATION_ERROR", [
@@ -61,28 +74,43 @@ function explicitSubscription(args: ParsedArgs): string {
 }
 
 /**
- * One exact ARM scope: a resource or resource group.
- * The subscription segment must agree with --subscription; the tags wrapper,
- * query strings and subscriptionless scopes are refused.
+ * One exact ARM scope: a resource or resource group under the subscription,
+ * or the management group itself or a scope under it.
+ * The parent segment must agree with --subscription or --management-group;
+ * the tags wrapper, query strings and bare subscription scopes are refused.
  */
-function parseScope(raw: string | undefined, subscription: string): string {
+function parseScope(raw: string | undefined, parent: TagParent): string {
   if (raw === undefined) invalid("tag update needs --resource-id <ARM-id>");
   const id = raw.trim();
   if (!id.startsWith("/")) invalid("--resource-id must be the full ARM ID from the leading slash");
   if (/[?#]/.test(id)) invalid("--resource-id takes a bare ARM ID without query or fragment");
-  const scope = id.replace(/\/+$/, "");
+  const scope = id.replace(/\/$/, "");
   if (!scope) invalid("--resource-id must be the full ARM ID from the leading slash");
-  if (TAGS_WRAPPER.test(scope)) {
+  // The same canonical reading the client and gates use: double slashes, dot
+  // segments and double encoding are refused, so the checked parent is the sent one.
+  let segments: string[];
+  try {
+    segments = canonicalSegments(scope);
+  } catch (error) {
+    invalid(`--resource-id is not one plain ARM ID: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (segments.some((segment, i) => segment === "providers" && segments[i + 1] === "microsoft.resources" && segments[i + 2] === "tags")) {
     invalid("--resource-id takes the tagged scope, not its Microsoft.Resources/tags wrapper");
   }
-  const match = SUBSCRIPTION_SEGMENT.exec(scope);
-  if (!match || !GUID.test(match[1]!)) {
-    invalid("--resource-id must start with /subscriptions/<id>; tenant and management-group scopes are not supported");
+  if (parent.kind === "management-group") {
+    if (segments[0] !== "providers" || segments[1] !== "microsoft.management" || segments[2] !== "managementgroups" || segments[3] === undefined) {
+      invalid("--resource-id must start with /providers/Microsoft.Management/managementGroups/<name> with --management-group");
+    }
+    if (segments[3] !== parent.id.toLowerCase()) invalid("--resource-id conflicts with --management-group <name>");
+    return scope;
   }
-  if (match[1]!.toLowerCase() !== subscription.toLowerCase()) {
+  if (segments[0] !== "subscriptions" || !GUID.test(segments[1] ?? "")) {
+    invalid("--resource-id must start with /subscriptions/<id>, or with a management group and --management-group");
+  }
+  if (segments[1] !== parent.id.toLowerCase()) {
     invalid("--resource-id conflicts with --subscription <id>");
   }
-  if (scope.toLowerCase() === match[0].toLowerCase()) {
+  if (segments.length === 2) {
     invalid("--resource-id must identify a resource or resource group; subscription-only scopes are not supported");
   }
   return scope;
@@ -160,8 +188,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
       "Run `az-axi tag update --help`",
     ]);
   }
-  const subscription = explicitSubscription(args);
-  const scope = parseScope(flagText(args, "resource-id"), subscription);
+  const parent = explicitParent(args);
+  const scope = parseScope(flagText(args, "resource-id"), parent);
   const operation = parseOperation(flagText(args, "operation"));
   const entries = parseTags(Array.isArray(args.flags.tags) ? args.flags.tags : undefined, operation);
   const ifMatch = flagText(args, "if-match");
@@ -191,7 +219,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     [
       "az-axi tag update",
       selectors,
-      formatFlagValue("subscription", subscription),
+      formatFlagValue(parent.kind, parent.id),
       formatFlagValue("resource-id", scope),
       formatFlagValue("operation", operation.toLowerCase()),
       ...tagFlags,
@@ -233,7 +261,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     class: cls,
     method: "PATCH",
     target: shortenResourceId(scope),
-    subscription,
+    ...(parent.kind === "subscription" ? { subscription: parent.id } : { managementGroup: parent.id }),
     operation,
   };
   if (diff.noop) {

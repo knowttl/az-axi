@@ -205,6 +205,33 @@ describe("classifyRequest", () => {
   });
 });
 
+describe("classifyRequest canonical spellings and bodies", () => {
+  it.each([
+    ["graph", "POST", "/v1.0/applications/a/microsoft.graph.addPassword"],
+    ["graph", "POST", "/v1.0/applications/a/addPassword()"],
+    ["graph", "POST", "/v1.0/applications/a/MICROSOFT.GRAPH.ADDKEY()"],
+    ["graph", "POST", "/beta/trustFramework/keySets/k/uploadPkcs12"],
+    ["logs", "POST", "/v1/workspaces/w/microsoft.operationalinsights.listKeys"],
+  ] as const)("%s %s %s is a credential action", (resource, method, path) => {
+    expect(classifyRequest({ resource, method, path })).toBe("secret");
+  });
+
+  it("finds Graph credential fields at any depth and leaves ARM bodies as they were", () => {
+    const body = { properties: [{ osProfile: { passwordProfile: {} } }] };
+    expect(classifyRequest({ resource: "graph", method: "PATCH", path: "/v1.0/users/u", body })).toBe("secret");
+    expect(classifyRequest({ resource: "logs", method: "POST", path: "/v1/workspaces/w/x", body })).toBe("secret");
+    expect(classifyRequest({ resource: "arm", method: "PATCH", path: "/subscriptions/s/resourceGroups/rg", body })).toBe("write");
+  });
+
+  it("classifies a Graph batch by its most severe part", () => {
+    const batch = (...parts: unknown[]) => ({ resource: "graph" as const, method: "POST", path: "/v1.0/$batch", body: { requests: parts } });
+    expect(classifyRequest(batch({ id: "1", method: "GET", url: "/me" }))).toBe("query");
+    expect(classifyRequest(batch({ id: "1", method: "GET", url: "/me" }, { id: "2", method: "PATCH", url: "/users/u", body: {} }))).toBe("write");
+    expect(classifyRequest(batch({ id: "1", method: "DELETE", url: "/groups/g" }))).toBe("destructive");
+    expect(classifyRequest(batch({ id: "1", method: "POST", url: "/applications/a/addPassword" }))).toBe("secret");
+  });
+});
+
 describe("policy rule lists", () => {
   it("snapshots the credential, destructive and protected lists", () => {
     expect(SECRET_ACTIONS).toEqual([
@@ -340,12 +367,10 @@ describe("read-only boundary and gates", () => {
     },
   );
 
-  it.each(CLASSIFICATION.filter(([resource, , , cls]) => resource !== "arm" && cls !== "read" && cls !== "query"))(
-    "blocks non-arm write %s %s %s with READ_ONLY",
+  it.each(CLASSIFICATION.filter(([resource, , , cls]) => resource !== "arm" && (cls === "write" || cls === "destructive")))(
+    "lets non-arm write %s %s %s through to the service",
     (resource, method, path, cls) => {
-      expect(() => assertReadOnlyBoundary({ resource, method, path }, cls)).toThrowError(
-        expect.objectContaining({ code: "READ_ONLY" }),
-      );
+      expect(() => assertReadOnlyBoundary({ resource, method, path }, cls)).not.toThrow();
     },
   );
 

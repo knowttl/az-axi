@@ -19,6 +19,7 @@ beforeEach(() => {
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
     reader: { auth: "token", subscriptions: [SUB] },
     writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
+    groupWriter: { auth: "token", allowWrites: true, writeManagementGroups: ["mg-demo"] },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -71,6 +72,74 @@ function records(file: string): Array<Record<string, unknown>> {
 }
 
 describe("built tag update, offline only", () => {
+  const MG_ID = "/providers/Microsoft.Management/managementGroups/mg-demo";
+  const mg = (extra: string[], profile = "groupWriter", scenario?: string) =>
+    cli(["--management-group", "mg-demo", ...extra], { subscription: null, resourceId: MG_ID, profile, ...(scenario ? { scenario } : {}) });
+
+  it("previews and sends a management-group tag update when the profile names that management group", () => {
+    const preview = mg([]);
+    expect(preview.status, preview.stdout + preview.stderr).toBe(0);
+    expect(decode(preview.stdout)).toMatchObject({ dryRun: true, managementGroup: "mg-demo", changes: [{ path: "tags.env", from: "dev", to: "prod" }] });
+    expect(preview.stdout).toContain("--management-group mg-demo");
+    const result = mg(["--execute"]);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(records("requests.jsonl").at(-1)).toMatchObject({ method: "PATCH",
+      url: `https://management.azure.com${MG_ID}/providers/Microsoft.Resources/tags/default?api-version=2021-04-01` });
+  });
+
+  it("passes Azure's 403 on for a management-group tag update", () => {
+    const result = mg(["--execute"], "groupWriter", "forbidden-write");
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("access denied");
+    expect(records("requests.jsonl").map((call) => call.method)).toContain("PATCH");
+  });
+
+  it.each(["writer", "reader"])("refuses a management-group tag update on profile %s before transport", (profile) => {
+    const result = mg(["--execute"], profile);
+    expect(result.status).toBe(2);
+    expect(result.stdout).toMatch(/code: (SUBSCRIPTION_NOT_WRITABLE|WRITES_DISABLED)/);
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it("refuses a management-group resource ID that names another management group", () => {
+    const result = cli(["--management-group", "mg-demo"], { subscription: null, resourceId: "/providers/Microsoft.Management/managementGroups/mg-other", profile: "groupWriter" });
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain("conflicts with --management-group");
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it.each([
+    `${"/providers/Microsoft.Management/managementGroups/mg-demo"}/../mg-other`,
+    `${"/providers/Microsoft.Management/managementGroups/mg-demo"}/%2e%2e/mg-other`,
+    "//providers/Microsoft.Management/managementGroups/mg-demo",
+    "/providers/Microsoft.Management/managementGroups/mg-demo//x",
+    "/providers/Microsoft.Management/managementGroups/mg%252ddemo",
+  ])("refuses the ambiguous management-group resource ID %s before any read", (resourceId) => {
+    for (const extra of [[], ["--execute"]]) {
+      const result = cli(["--management-group", "mg-demo", ...extra], { subscription: null, resourceId, profile: "groupWriter" });
+      expect(result.status).toBe(2);
+      expect(result.stdout).toContain("VALIDATION_ERROR");
+    }
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it.each([
+    `/subscriptions/${SUB}/resourceGroups/rg-demo/../../${"00000000-0000-0000-0000-000000000099"}/resourceGroups/rg-x`,
+    `/subscriptions/${SUB}/resourceGroups/rg-demo/%2e%2e/rg-x`,
+    `//subscriptions/${SUB}/resourceGroups/rg-demo`,
+    `/%73ubscriptions/${SUB}/resourceGroups/rg%252fdemo`,
+  ])("refuses the ambiguous subscription resource ID %s before any read", (resourceId) => {
+    const result = cli([], { resourceId });
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain("VALIDATION_ERROR");
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it("reads an encoded subscription segment as the subscription it names", () => {
+    const result = cli([], { resourceId: `/%73ubscriptions/${SUB}/resourceGroups/rg-demo` });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  });
+
   it("preserves URI query and fragment in tag previews and execute hints", () => {
     const url = "https://example.com/view?team=ops#cpu";
     const result = cli([], { tags: [`dashboard=${url}`] });

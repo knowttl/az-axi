@@ -292,11 +292,15 @@ describe("passthrough send path", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the credential and non-ARM blocks", async () => {
+  it("keeps the credential block and needs allowWrites for Graph and Logs writes", async () => {
     await expect(sendPassthroughRequest(profile(), { method: "POST", path: `${path}/providers/Microsoft.Storage/storageAccounts/sa/listKeys`, apiVersion: "1" }))
       .rejects.toMatchObject({ code: "READ_ONLY" });
-    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
+    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: { passwordProfile: { password: "x" } } }))
       .rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
+      .rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    await expect(sendPassthroughRequest(profile(), { method: "POST", resource: "logs", path: "/v1/workspaces/ws/search", body: {} }))
+      .rejects.toMatchObject({ code: "WRITES_DISABLED" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -334,8 +338,12 @@ describe("buildUrl", () => {
     expect(() => buildUrl({ resource: "logs", path: "https://management.azure.com/x" })).toThrowError(
       expect.objectContaining({ code: "VALIDATION_ERROR" }),
     );
-    // A protocol-relative path stays on the resource host.
-    expect(new URL(buildUrl({ path: "//evil.example.com/x", apiVersion: "1" })).host).toBe("management.azure.com");
+    for (const path of ["https://management.azure.com\\subscriptions\\x/resourceGroups/rg", "https://management.azure.com\\..\\/subscriptions/x", "https://user:pass@management.azure.com/subscriptions/x"]) {
+      expect(() => buildUrl({ path, apiVersion: "1" })).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    }
+    expect(buildUrl({ path: "/subscriptions/x/protectionContainers/iaasvmcontainerv2;rg;vm", apiVersion: "1" })).toContain("/iaasvmcontainerv2;rg;vm?");
+    // A protocol-relative path is refused, not folded onto the resource host.
+    expect(() => buildUrl({ path: "//evil.example.com/x", apiVersion: "1" })).toThrowError(/double slashes/);
   });
 });
 

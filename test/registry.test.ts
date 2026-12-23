@@ -107,7 +107,8 @@ describe("exact leaf contracts", () => {
   });
 
   it("preserves the reviewed group help text", () => {
-    // Original help baselines, with Log Analytics examples updated for TD-042.
+    // Original help baselines, with Log Analytics examples updated for TD-042 and
+    // api help updated when Graph and Log Analytics writes went to the service.
     const expected = {
       home: "d3ca0c70af59860ef81995074ea50c4ad93da1d0f3eab53cf287316e00cb2c25",
       doctor: "4df1d590fb74aab58d7f8180ff96c76feca7470668f5ee16321508e359f0201f",
@@ -118,7 +119,7 @@ describe("exact leaf contracts", () => {
       defender: "abf0481253893cc00df76b0b5cc375f98a76a4b91c109538f23de13dd19d0332",
       exposure: "3c34ade43fa8d6c15499e009490c9c2387d1db7b2d54840a831a960c21e682b1",
       logs: "8f481e58e179d51774555818fb60d88f048815fb6637e24f99278ef054e8452e",
-      api: "012d04e667b19e8e0d60c4a8e346916001aed421316398e8ac939d42acb51f89",
+      api: "7e0dd2a1047b99d8b18a9e10348745f8c285acf683c60b52075c42b2e9252949",
       op: "5d038ba3c945dab73d8b9a9b75deffcad095974054b8d1f6650c4e1041886629",
     };
     expect(Object.fromEntries(Object.entries(COMMAND_HELP)

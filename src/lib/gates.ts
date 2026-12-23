@@ -1,6 +1,7 @@
 import { AxiError } from "axi-sdk-js";
-import { readOnlyForced, type ResolvedProfile } from "./config.js";
+import { readOnlyForced, type Resource, type ResolvedProfile } from "./config.js";
 import { DESTRUCTIVE_ACTIONS, type RequestClass, type RequestShape } from "./policy.js";
+import { canonicalSegments } from "./requestPath.js";
 import { formatFlagValue } from "./shell.js";
 
 export interface GateOptions {
@@ -21,8 +22,9 @@ function barePath(path: string): string {
   return path.split(/[?#]/, 1)[0] ?? "";
 }
 
-/** Percent-decoded, non-empty path segments, preserving case for display. */
+/** Percent-decoded, non-empty path segments, preserving case for display, after the canonical check. */
 function rawSegments(path: string): string[] {
+  canonicalSegments(path);
   return barePath(path)
     .split("/")
     .filter(Boolean)
@@ -52,9 +54,39 @@ export function targetResourceName(path: string, method: string): string {
   return last;
 }
 
-/** The subscription ID from the first `/subscriptions/{id}` pair, if the path has one. */
+/**
+ * The subscription ID from a leading `/subscriptions/{id}` pair, if the path has one,
+ * read from the same canonical segments the client builds the URL from.
+ */
 export function subscriptionOfPath(path: string): string | undefined {
-  return /^\/subscriptions\/([^/?#]+)/i.exec(barePath(path))?.[1];
+  const segments = canonicalSegments(path);
+  return segments[0] === "subscriptions" ? segments[1] : undefined;
+}
+
+/** The management group from a leading `/providers/Microsoft.Management/managementGroups/{name}`, if any. */
+export function managementGroupOfPath(path: string): string | undefined {
+  const segments = canonicalSegments(path);
+  return segments[0] === "providers" && segments[1] === "microsoft.management" &&
+    segments[2] === "managementgroups" ? segments[3] : undefined;
+}
+
+/**
+ * Resources whose `api` writes need the profile's existing write setting.
+ * The owner has not decided whether writes are on by default, so Graph and
+ * Log Analytics writes need `allowWrites` until then, and ARM passthrough
+ * stays as it was. Changing this one line changes that decision.
+ */
+export const API_WRITES_NEED_ALLOW_WRITES: ReadonlySet<Resource> = new Set<Resource>(["graph", "logs"]);
+
+/** Gate 2 on its own: the profile must have opted in to writes. */
+export function assertProfileAllowsWrites(profile: ResolvedProfile, method: string): void {
+  if (profile.allowWrites !== true) {
+    throw new AxiError(
+      `blocked: writes are disabled for profile '${profile.name}' (${method.toUpperCase()} request)`,
+      "WRITES_DISABLED",
+      WRITES_DISABLED_HINTS,
+    );
+  }
 }
 
 export function assertNotReadOnlyForced(method: string): void {
@@ -88,27 +120,28 @@ export function enforceGates(
   assertNotReadOnlyForced(method);
 
   // Gate 2: the profile must opt in.
-  if (profile.allowWrites !== true) {
-    throw new AxiError(
-      `blocked: writes are disabled for profile '${profile.name}' (${method} request)`,
-      "WRITES_DISABLED",
-      WRITES_DISABLED_HINTS,
-    );
-  }
+  assertProfileAllowsWrites(profile, method);
 
-  // Gate 3: the write must target a subscription in the profile's own
-  // `subscriptions` (copied to `writeSubscriptions` before any flag or env
-  // override, so neither can widen it). Paths with no subscription segment
-  // (management group or tenant scope) are always blocked in v1.
+  // Gate 3: the write must target a scope the config file itself names:
+  // a subscription in `subscriptions` (copied to `writeSubscriptions` before
+  // any flag or env override, so neither can widen it), a management group in
+  // `writeManagementGroups`, or any tenant-level scope with `writeTenant`.
   const subscription = subscriptionOfPath(request.path);
-  const allowed = new Set(profile.writeSubscriptions.map((id) => id.toLowerCase()));
-  if (subscription === undefined || !allowed.has(subscription.toLowerCase())) {
+  const managementGroup = subscription === undefined ? managementGroupOfPath(request.path) : undefined;
+  const allowed = subscription !== undefined
+    ? profile.writeSubscriptions.some((id) => id.toLowerCase() === subscription)
+    : managementGroup !== undefined
+      ? (profile.writeManagementGroups ?? []).some((name) => name.toLowerCase() === managementGroup)
+      : profile.writeTenant === true;
+  if (!allowed) {
     throw new AxiError(
-      subscription === undefined
-        ? `blocked: writes without a subscription scope are disabled for profile '${profile.name}' (${method} request)`
-        : `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`,
+      subscription !== undefined
+        ? `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`
+        : managementGroup !== undefined
+          ? `blocked: writes to management group '${managementGroup}' are disabled for profile '${profile.name}' (${method} request)`
+          : `blocked: tenant-scope writes are disabled for profile '${profile.name}' (${method} request)`,
       "SUBSCRIPTION_NOT_WRITABLE",
-      ["Writes are limited to this profile's subscriptions", "A human can find the details in README.md#writes"],
+      ["Writes are limited to the scopes this profile names", "A human can find the details in README.md#writes"],
     );
   }
 

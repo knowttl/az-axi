@@ -35,7 +35,8 @@
     "skills/az-axi",
     "README.md",
     "LICENSE",
-    "NOTICE.md"
+    "NOTICE.md",
+    "command-effects.json"
   ],
   "publishConfig": {
     "access": "public"

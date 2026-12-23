@@ -12,7 +12,7 @@ Azure CLI JSON and raw REST responses expose more fields than an agent usually n
 az-axi provides bounded TOON metadata views, explicit empty states and scoped next-step hints through a shell interface.
 Native commands call Azure REST APIs directly; Azure CLI supplies the default ambient authentication.
 Named write commands use explicit gates, previews and verification so agents can inspect Azure before proposing a change.
-The raw `api` passthrough sends ARM writes directly.
+The raw `api` passthrough sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`.
 
 ## Quickstart
 
@@ -89,7 +89,7 @@ The [command guide and generated exact leaf table](docs/commands.md#exact-comman
 ## Safety
 
 Named commands read Azure by default; `config init` and `setup hooks` only write local settings.
-The raw `api` passthrough sends ARM writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+The raw `api` passthrough sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`, under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
 Review previews and use the [least-privilege permissions](docs/safety.md#permissions) appropriate to each service.
 See the [named-write gates, command matrix, verification limits and audit log](docs/safety.md#writes).
 The [Claude Bash guard](docs/safety.md#agent-approval-hook) asks for approval of recognized `--execute` commands and `api` write methods in interactive sessions with permission prompts enabled.
