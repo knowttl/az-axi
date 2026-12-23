@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -73,14 +73,60 @@ describe("setup hooks", () => {
     const files = [
       join(home, ".claude/settings.json"),
       join(home, ".codex/hooks.json"),
-      join(home, ".codex/config.toml"),
       join(home, ".config/opencode/plugins/axi-az-axi.js"),
     ];
     for (const file of files) expect(existsSync(file)).toBe(true);
+    expect(existsSync(join(home, ".codex/config.toml"))).toBe(false);
     const before = files.map(snapshot);
     const second = await installHooks({ homeDir: home, execPath: entry });
     expect(second.hooks).toMatchObject({ status: "installed" });
     expect(files.map(snapshot)).toEqual(before);
+  });
+
+  it.each(["missing", "existing", "invalid", "read-only", "symlinked"])("leaves a %s Codex config.toml byte for byte unchanged", async (kind) => {
+    const home = join(dir, "home");
+    const entry = join(dir, "pkg/dist/bin/az-axi-hook.js");
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, "");
+    mkdirSync(join(dir, "pkg/scripts"), { recursive: true });
+    writeFileSync(join(dir, "pkg/scripts/claude-guard.mjs"), "");
+    const config = join(home, ".codex/config.toml");
+    const content = kind === "invalid" ? "[features\nhooks = = true\n" : 'model = "example"\n[features]\nhooks = false\n';
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    if (kind === "symlinked") {
+      writeFileSync(join(dir, "shared-config.toml"), content);
+      symlinkSync(join(dir, "shared-config.toml"), config);
+    } else if (kind !== "missing") writeFileSync(config, content);
+    if (kind === "read-only") chmodSync(config, 0o444);
+    try {
+      const files = [join(home, ".claude/settings.json"), join(home, ".codex/hooks.json"), join(home, ".config/opencode/plugins/axi-az-axi.js")];
+      expect((await installHooks({ homeDir: home, execPath: entry })).hooks).toMatchObject({ status: "installed", claude: true, codex: true, opencode: true });
+      const before = files.map((path) => [readFileSync(path, "utf8"), statSync(path).mtimeMs]);
+      expect((await installHooks({ homeDir: home, execPath: entry })).hooks).toMatchObject({ status: "installed" });
+      expect(files.map((path) => [readFileSync(path, "utf8"), statSync(path).mtimeMs])).toEqual(before);
+      if (kind === "missing") expect(existsSync(config)).toBe(false);
+      else expect(readFileSync(config).equals(Buffer.from(content))).toBe(true);
+      if (kind === "symlinked") expect(lstatSync(config).isSymbolicLink()).toBe(true);
+      if (kind === "read-only") expect(statSync(config).mode & 0o777).toBe(0o444);
+    } finally {
+      if (kind === "read-only") chmodSync(config, 0o644);
+    }
+  });
+
+  it("reports partial with the reason and still installs the other agents when the plugin is unmanaged", async () => {
+    const home = join(dir, "home");
+    const entry = join(dir, "pkg/dist/bin/az-axi-hook.js");
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, "");
+    mkdirSync(join(dir, "pkg/scripts"), { recursive: true });
+    writeFileSync(join(dir, "pkg/scripts/claude-guard.mjs"), "");
+    const plugin = join(home, ".config/opencode/plugins/axi-az-axi.js");
+    mkdirSync(dirname(plugin), { recursive: true });
+    writeFileSync(plugin, "// hand-written\n");
+    const result = await installHooks({ homeDir: home, execPath: entry });
+    expect(result.hooks).toMatchObject({ status: "partial", claude: true, codex: true, opencode: false });
+    expect(result.help).toContain(`${plugin}: refusing to overwrite unmanaged OpenCode plugin`);
+    expect(readFileSync(plugin, "utf8")).toBe("// hand-written\n");
   });
 
   it("prefers the portable binary name once the entry is on PATH", async () => {

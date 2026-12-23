@@ -1,12 +1,14 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AxiError, installSessionStartHooks, sessionStartHookStatus } from "axi-sdk-js";
+import { AxiError } from "axi-sdk-js";
 import { assertKnownFlags, parseArgs } from "../lib/args.js";
 import { subcommandOf } from "../lib/context.js";
 import { commandFlags, commandMeta } from "../lib/registry.js";
 import { assertDurableHookTarget } from "../lib/hookTarget.js";
 import { installClaudeGuard } from "../lib/claudeGuard.js";
+import { installHooksWithoutCodexConfig, userHookTargets } from "../lib/hookInstall.js";
 
 /** `setup hooks` writes agent-hook configuration only; it never touches Azure. */
 export const meta = commandMeta("setup");
@@ -50,19 +52,41 @@ export async function installHooks(options: InstallHooksOptions = {}): Promise<R
   assertDurableHookTarget(guard);
   // Validate and install approval protection before registering ambient context.
   installClaudeGuard(guard, options.homeDir);
-  installSessionStartHooks({
+  const targets = userHookTargets(options.homeDir ?? homedir());
+  const failures = installHooksWithoutCodexConfig(targets, {
     marker: "az-axi",
     execPath: entry,
     binaryNames: ["az-axi-hook"],
     distEntrypoints: ["dist/bin/az-axi-hook.js"],
-    ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
-  });
-  const status = sessionStartHookStatus({ marker: "az-axi", ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }) });
-  const agents = { claude: status.claude.installed, codex: status.codex.installed, opencode: status.opencode.installed };
-  return {
-    hooks: { status: Object.values(agents).every(Boolean) ? "installed" : "partial", ...agents, claudeGuard: true },
-    help: ["Restart your agent session to receive az-axi ambient context"],
+  }, undefined, true);
+  const agents = {
+    claude: hasManagedHook(targets.claude),
+    codex: hasManagedHook(targets.codex),
+    opencode: contains(join(targets.openCodePlugins, "axi-az-axi.js"), "axi-sdk-js managed opencode plugin: az-axi"),
   };
+  const installed = Object.values(agents).every(Boolean);
+  return {
+    hooks: { status: installed ? "installed" : "partial", ...agents, claudeGuard: true },
+    help: [...(installed ? [] : failures), "Restart your agent session to receive az-axi ambient context"],
+  };
+}
+
+/** Whether a settings file holds an az-axi SessionStart entry; never reads Codex's config.toml. */
+function hasManagedHook(path: string): boolean {
+  try {
+    const settings = JSON.parse(readFileSync(path, "utf8")) as { hooks?: { SessionStart?: { hooks?: { command?: unknown }[] }[] } };
+    return settings.hooks?.SessionStart?.some((group) => group.hooks?.some((hook) => typeof hook.command === "string" && hook.command.includes("az-axi"))) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+function contains(path: string, text: string): boolean {
+  try {
+    return readFileSync(path, "utf8").includes(text);
+  } catch {
+    return false;
+  }
 }
 
 /** The built hook binary next to the running CLI; missing before `pnpm build`. */
