@@ -6,7 +6,7 @@
     "total": 5757
   },
   "help": {
-    "topLevel": 1435,
+    "topLevel": 1473,
     "auth": 51,
     "home": 244,
     "setup": 182,
@@ -41,5 +41,5 @@
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 19931
+  "helpTotal": 19969
 }
