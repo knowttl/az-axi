@@ -27,7 +27,7 @@ Update the row of a file in the same commit that changes it.
 | `.nvmrc` | `.nvmrc` | Selects Node.js 24 for source-checkout tooling |
 | `pnpm-workspace.yaml` | `pnpm-workspace.yaml` | none |
 | `.gitignore` | `.gitignore` | ado-axi names replaced with az-axi names, Azure benchmark comments |
-| `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | smoke test runs `dist/bin/az-axi.js` |
+| `.github/workflows/ci.yml` | `.github/workflows/ci.yml` | smoke test runs `dist/bin/az-axi.js`, and the workflow is switched off in the repository settings so it does not run |
 | `scripts/release-notes.ts` | `scripts/release-notes.mjs` | Converted to TypeScript; also recognizes unlinked release-please version headings |
 | `test/release-notes.test.ts` | `test/release-notes.test.ts` | Coverage for unlinked release-please version headings |
 | `package.json` | `package.json` | az-axi name, metadata, `files` and `bin`, including the hosted credential profile schema; no-emit `typecheck` and `lint` scripts; read-catalogue maintenance scripts (see [command safety reference](docs/safety.md#pinned-azure-cli-read-catalogue)); skill generation and drift-check scripts (see [command reference](docs/commands.md#exact-command-reference)), YAML parser for skill frontmatter tests; benchmark scripts adapted for Azure (see [CONTRIBUTING.md](CONTRIBUTING.md#benchmarks)) |

@@ -13,7 +13,8 @@ pnpm install --frozen-lockfile
 pnpm run validate
 ```
 
-CI runs `pnpm run validate`, and `pnpm run test:selective` runs a frozen-lockfile install and then the same command (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
+`pnpm run test:selective` runs a frozen-lockfile install and then `pnpm run validate` (build, lint, skill check, read-catalogue check, full test suite, and built CLI smoke checks).
+The `ci` workflow is switched off in the repository settings by choice, so pull requests and pushes run no GitHub checks.
 `lint` and `typecheck` both run TypeScript without emitting files; no separate style linter is configured.
 The maintainer's merge gate runs `pnpm run test:selective` and an independent review, and does not require GitHub test CI.
 The test suite uses offline fakes and synthetic fixtures, with discovery limited to `test/` and `src/` so nested checkouts are not run.
@@ -100,7 +101,11 @@ Do not unpublish or attempt to recreate retired versions.
 Registry deprecation is a separate maintainer operation; this policy does not assert that the live registry notice has been applied.
 
 Conventional commits on `main` produce a release-please PR with the version and generated changelog changes.
-Merging a release PR creates its tag and GitHub release, then builds, typechecks and tests that tag and publishes it to npm with OIDC provenance unless the version is already published.
-Release validation is separate from the merge gate.
+Merging a release PR creates its tag and GitHub release.
+A release is published only after the required checks pass on the exact commit being released.
+The release workflow's `verify` job runs `pnpm run test:selective` on the tagged commit with read-only repository access.
+Only after it passes does the `publish` job build that tag and publish it to npm with OIDC provenance, unless the version is already published.
+If `verify` fails, nothing is published.
+Fix the cause on `main` and merge the next release PR, or re-run the failed jobs of that workflow run if the failure did not come from the tagged code.
 Do not hand-edit `CHANGELOG.md`; release-please owns it and GitHub release notes.
 To extract a changelog section locally, run `node scripts/release-notes.ts v<version>`.
