@@ -58,9 +58,9 @@ Example configuration with named writes disabled:
 | `workspaces` | Alias to Log Analytics workspace customer GUID, not ARM resource ID |
 | `armToken`, `logsToken`, `graphToken`, `storageToken`, `vaultToken`, `registryToken` | SecretRefs, defaulting to the corresponding `AZ_AXI_<RESOURCE>_TOKEN` env variable |
 | `description` | Profile description |
-| `allowWrites` | Human-edited opt-in for named write commands, requiring at least one write scope: non-empty `subscriptions`, `writeManagementGroups` or `writeTenant`; `api` passthrough writes do not use it; see [Writes](safety.md#writes) |
-| `writeManagementGroups` | Human-edited list of management group names that named writes may target when `allowWrites` is `true`; see [Writes](safety.md#writes) |
-| `writeTenant` | Human-edited `true` lets named writes target tenant-level scopes outside any subscription or management group when `allowWrites` is `true`; see [Writes](safety.md#writes) |
+| `allowWrites` | Human-edited opt-in for named write commands, requiring at least one write scope: non-empty `subscriptions`, `writeManagementGroups` or `writeTenant`. `api` writes to Graph and Log Analytics also need it, and ARM `api` writes do not use it. See [Writes](safety.md#writes) |
+| `writeManagementGroups` | Human-edited list of management group names that named writes may target when `allowWrites` is `true`. See [Writes](safety.md#writes) |
+| `writeTenant` | Human-edited `true` lets named writes target tenant-level scopes outside any subscription or management group when `allowWrites` is `true`. See [Writes](safety.md#writes) |
 
 Native selectors include `--profile`, `--tenant`, `--subscription`, `--management-group` and `--config`.
 Read scope resolves from flags, then the selected profile.

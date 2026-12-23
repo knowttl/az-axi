@@ -73,7 +73,7 @@ RBAC, Resource Graph, Log Analytics and Sentinel related reads may use read POST
 Azure writes include `security alert update` (also `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create`.
 Generic `api` is policy-dependent and must not be allowlisted wholesale; `config init` and `setup hooks` change local files.
 Write previews are outside the read allowlist; named write execution needs profile write gates, human approval and `--execute`, plus confirmation for destructive operations.
-`api` sends ARM, Graph and Log Analytics writes directly unless `AZ_AXI_READ_ONLY=1`.
+`api` sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`, unless `AZ_AXI_READ_ONLY=1`.
 Credential-returning actions and writes to Microsoft Graph or Log Analytics are always refused.
 
 ### Help and failures
@@ -294,7 +294,7 @@ npx -y @knowttl/az-axi api POST /providers/Microsoft.ResourceGraph/resources --a
 Named write leaves are disabled by default and read-only commands never change Azure state. The write leaves are `security alert update` (alias `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create` (destructive: one Deny rule, needs `--confirm <name>`).
 
 - Every named write previews first (what would change, with the exact command to execute) and needs human approval on every invocation: never batch, chain, or pre-approve writes. Execution needs `--execute` (plus `--confirm`, `--if-match`, `--timeout`, `--no-wait` where documented).
-- `api` POST, PUT, PATCH and DELETE requests to ARM, Graph (`--resource graph`) or Log Analytics (`--resource logs`) are sent directly in one request, and the service decides what the identity may change, with no profile opt-in, preview, `--confirm` or write log. Treat each as a live change.
+- `api` POST, PUT, PATCH and DELETE requests to ARM, Graph (`--resource graph`) or Log Analytics (`--resource logs`) are sent directly in one request, with no preview, `--confirm` or write log, and the service decides what the identity may change. ARM writes need no profile opt-in, and Graph and Log Analytics writes need the profile's `allowWrites`. Treat each as a live change.
 - The human owns write access; this skill does not describe how to enable it. Launch agents that must never write with `AZ_AXI_READ_ONLY=1`, which refuses every write including `api` writes.
 - See [write reference](../../docs/safety.md#writes) for selectors, close/classification rules, preview and no-op behavior, and ETag handling.
 

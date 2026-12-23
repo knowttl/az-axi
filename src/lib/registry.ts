@@ -283,7 +283,7 @@ const HELP_OVERVIEWS = {
   sentinel: "az-axi sentinel incident list|show|bundle|list-alert|list-entity|update  # Sentinel incidents and related alerts/entities in one Log Analytics workspace\naz-axi sentinel incident comment create  # gated comment on one Sentinel incident\naz-axi sentinel alert-rule list|show  # Sentinel analytics rules in one Log Analytics workspace\naz-axi sentinel data-connector list|show  # Sentinel data connectors in one Log Analytics workspace",
   exposure: "az-axi exposure [--check all]             # internet-exposed resources",
   logs: "az-axi logs query \"<kql>\" --workspace <alias|guid>  # Log Analytics KQL query",
-  api: 'az-axi api GET "/subscriptions?api-version=2022-12-01"  # raw REST passthrough; writes are sent directly',
+  api: 'az-axi api GET "/subscriptions?api-version=2022-12-01"  # raw REST passthrough; ARM writes are sent directly',
   op: "az-axi op status <operation-url>         # check a long-running operation",
   az: "az-axi az group show -n <name> --subscription <uuid>  # reviewed Azure CLI read",
   storage: "az-axi storage container|blob list|show   # Entra-only Blob service properties",
@@ -423,7 +423,7 @@ const HELP_FOOTER = [
   "",
   "Selector flags on every command: --profile, --tenant, --subscription a,b, --management-group, --config.",
   "Output: TOON on stdout. --full disables truncation, --fields a,b limits list columns, --limit N caps rows.",
-  "Named commands read by default and gate their writes; api sends ARM, Graph and Log Analytics writes directly. $AZ_AXI_READ_ONLY=1 refuses every write.",
+  "Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.",
 ];
 
 const HELP_TEXT = {
@@ -580,9 +580,9 @@ const HELP_TEXT = {
     "JSON body: use --body, --body-file, or piped stdin (exactly one source). Empty stdin means no body; invalid JSON is refused before requests.",
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
-    "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource: no profile opt-in, preview, --confirm or write log. The service decides what the identity may change.",
+    "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. ARM writes need no profile opt-in. Graph and Log Analytics writes need the profile's allowWrites. The service decides what the identity may change.",
     "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
-    "$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials are always refused.",
+    "$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.",
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",
     "az-axi api PATCH <resource-path> --api-version <v> < body.json",
@@ -656,7 +656,7 @@ export const TOP_LEVEL_HELP = [
 /** Leaves that make no Azure request: they read or write local files only. */
 const LOCAL_LEAVES = new Set(["config init", "config list", "config path", "setup hooks"]);
 const EFFECT_NOTES: Readonly<Record<string, string>> = {
-  api: "GET, HEAD and reviewed query POSTs read; other methods write to the selected --resource (arm, graph or logs) and the service decides",
+  api: "GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides",
   "network nsg rule create": "Destructive: a Deny rule can cut live traffic, needs --confirm",
   "tag update": "Subscription or management-group scope the profile names",
 };

@@ -21,6 +21,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-api-write-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
     reader: { auth: "token", subscriptions: [SUB] },
+    writer: { auth: "token", subscriptions: [SUB], allowWrites: true },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -146,10 +147,17 @@ describe("built api passthrough writes, offline only", () => {
   it.each([
     ["graph", "https://graph.microsoft.com/v1.0/users/user1"],
     ["logs", "https://api.loganalytics.io/v1/workspaces/w1"],
-  ])("sends a %s write to the service and passes its 403 on", (resource, url) => {
-    const result = run(["api", "PATCH", new URL(url).pathname, "--resource", resource, "--body", "{}", "--profile", "reader"], { scenario: "forbidden" });
+  ])("sends a %s write to the service on a profile with allowWrites and passes its 403 on", (resource, url) => {
+    const result = run(["api", "PATCH", new URL(url).pathname, "--resource", resource, "--body", "{}", "--profile", "writer"], { scenario: "forbidden" });
     expect(result.stdout).toContain("access denied: Insufficient privileges");
     expect(result.status).not.toBe(0);
     expect(requests()).toEqual([{ method: "PATCH", url, body: {} }]);
+  });
+
+  it.each(["graph", "logs"])("refuses a %s write on a profile without allowWrites before any fetch", (resource) => {
+    const path = resource === "graph" ? "/v1.0/users/user1" : "/v1/workspaces/w1";
+    const result = run(["api", "PATCH", path, "--resource", resource, "--body", "{}", "--profile", "reader"]);
+    expect(result.stdout).toContain("code: WRITES_DISABLED");
+    expect(requests()).toEqual([]);
   });
 });

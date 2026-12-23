@@ -98,7 +98,8 @@ A human must hand-edit the intended profile with `"allowWrites": true` and a non
 Find the file with `az-axi config path`.
 Enabling named writes requires a valid profile edit outside az-axi.
 For direct ARM requests, see [REST passthrough writes](#rest-passthrough-writes).
-Named writes target ARM; the `api` passthrough also sends Graph and Log Analytics writes, and the service decides what the identity may change.
+Named writes target ARM.
+The `api` passthrough also sends Graph and Log Analytics writes when the profile has `allowWrites`, and the service decides what the identity may change.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
 The classifier also treats POST actions as secret when the final path segment starts with `list`, `regenerate`, `generate`, `get`, `retrieve`, `rotate` or `reset` and ends with `key`, `secret`, `credential`, `password` or `token` (singular or plural), or `sas`, with letters, digits or underscores allowed between the prefix and suffix.
 This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`.
@@ -155,7 +156,9 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 #### REST passthrough writes
 
 `api` dispatches ARM, Graph and Log Analytics writes directly with the supplied method, path, body and `--resource`, using the selected Azure identity's permissions.
-The write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling.
+An ARM write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling, as before.
+A Graph or Log Analytics write needs the profile's existing `allowWrites: true` and otherwise bypasses the same steps.
+The owner has not decided whether writes are on by default, so this is held as one line, `API_WRITES_NEED_ALLOW_WRITES` in the [gates](../src/lib/gates.ts), to change when that decision is made.
 `--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
 `--if-match <etag>` sends an `If-Match` header only for classified writes.
 If `api` reports `PRECONDITION_FAILED`, GET the resource again and review its current state and ETag before retrying.
@@ -171,7 +174,17 @@ The passthrough applies these access checks before authentication:
 1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
-3. Graph writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password single sign-on credentials, provisioning secrets, Temporary Access Passes and `reset`/`generate`-style credential actions.
+3. Graph and Log Analytics writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), Temporary Access Passes, key listings and `reset`/`generate`-style credential actions.
+   A body with `passwordCredentials`, `keyCredentials`, `passwordProfile` or their singular forms at any depth is refused the same way.
+   Credential routes stay blocked until the owner decides how tools treat secrets.
+4. A Graph or Log Analytics `$batch` is as severe as its most severe part, and every part goes through the same classification.
+   A batch that cannot be read completely, for example one whose part has no method, an absolute URL or a non-JSON body, is refused with `VALIDATION_ERROR`.
+5. A Graph or Log Analytics write needs the profile's `allowWrites: true`, refused otherwise with `WRITES_DISABLED`.
+
+Every path, for `api`, named commands and their gates, is read one way.
+Each segment is decoded once and compared without case, and actions also drop a `microsoft.<service>.` namespace prefix and trailing parentheses, so `microsoft.graph.addPassword()` is `addPassword`.
+Double slashes, `.` and `..` segments, encoded slashes, control characters and a segment still percent-encoded after one decode are refused with `VALIDATION_ERROR` before the URL is built.
+The client builds the URL from that same reading, so a scope gate and the request cannot disagree about the subscription or management group.
 
 Tokens are sent only to the selected resource's HTTPS host.
 

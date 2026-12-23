@@ -108,6 +108,38 @@ describe("built tag update, offline only", () => {
     expect(records("requests.jsonl")).toEqual([]);
   });
 
+  it.each([
+    `${"/providers/Microsoft.Management/managementGroups/mg-demo"}/../mg-other`,
+    `${"/providers/Microsoft.Management/managementGroups/mg-demo"}/%2e%2e/mg-other`,
+    "//providers/Microsoft.Management/managementGroups/mg-demo",
+    "/providers/Microsoft.Management/managementGroups/mg-demo//x",
+    "/providers/Microsoft.Management/managementGroups/mg%252ddemo",
+  ])("refuses the ambiguous management-group resource ID %s before any read", (resourceId) => {
+    for (const extra of [[], ["--execute"]]) {
+      const result = cli(["--management-group", "mg-demo", ...extra], { subscription: null, resourceId, profile: "groupWriter" });
+      expect(result.status).toBe(2);
+      expect(result.stdout).toContain("VALIDATION_ERROR");
+    }
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it.each([
+    `/subscriptions/${SUB}/resourceGroups/rg-demo/../../${"00000000-0000-0000-0000-000000000099"}/resourceGroups/rg-x`,
+    `/subscriptions/${SUB}/resourceGroups/rg-demo/%2e%2e/rg-x`,
+    `//subscriptions/${SUB}/resourceGroups/rg-demo`,
+    `/%73ubscriptions/${SUB}/resourceGroups/rg%252fdemo`,
+  ])("refuses the ambiguous subscription resource ID %s before any read", (resourceId) => {
+    const result = cli([], { resourceId });
+    expect(result.status).toBe(2);
+    expect(result.stdout).toContain("VALIDATION_ERROR");
+    expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it("reads an encoded subscription segment as the subscription it names", () => {
+    const result = cli([], { resourceId: `/%73ubscriptions/${SUB}/resourceGroups/rg-demo` });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  });
+
   it("preserves URI query and fragment in tag previews and execute hints", () => {
     const url = "https://example.com/view?team=ops#cpu";
     const result = cli([], { tags: [`dashboard=${url}`] });

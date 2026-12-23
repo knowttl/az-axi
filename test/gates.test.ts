@@ -145,6 +145,36 @@ describe("gate 3: subscription scope", () => {
     );
   });
 
+  it("reads an encoded subscription segment as the subscription it names", () => {
+    const tenant = writer({ writeTenant: true });
+    for (const path of [`/%73ubscriptions/${OTHER_SUB}/resourceGroups/rg-x`, `/SUBSCRIPTIONS/${OTHER_SUB}/resourceGroups/rg-x`]) {
+      expect(() => enforceGates(tenant, request("arm", "PATCH", path), "write", { execute: true })).toThrowError(
+        expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining(OTHER_SUB) }),
+      );
+    }
+    const groups = writer({ writeManagementGroups: ["mg-demo"] });
+    expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/%6danagementGroups/mg-other"), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining("mg-other") }),
+    );
+  });
+
+  it.each([
+    `//subscriptions/${OTHER_SUB}/resourceGroups/rg-x`,
+    `/subscriptions/${SUB}/../${OTHER_SUB}/resourceGroups/rg-x`,
+    `/subscriptions/${SUB}/%2e%2e/${OTHER_SUB}/resourceGroups/rg-x`,
+    `/subscriptions/${SUB}/resourceGroups/rg-demo/./x`,
+    `/subscriptions/${SUB}//resourceGroups/rg-demo`,
+    `/subscriptions/${SUB}/resourceGroups/rg%2fdemo`,
+    `/subscriptions/${SUB}/resourceGroups/rg%252e%252e`,
+    "/providers/Microsoft.Management/managementGroups/mg-demo/../mg-other",
+    "/providers/Microsoft.Management/managementGroups/mg-demo/%2E%2E/mg-other",
+  ])("refuses the ambiguous scope %s before any other gate decides", (path) => {
+    const wide = writer({ writeManagementGroups: ["mg-demo"], writeTenant: true });
+    expect(() => enforceGates(wide, request("arm", "PATCH", path), "write", { execute: true })).toThrowError(
+      expect.objectContaining({ code: "VALIDATION_ERROR" }),
+    );
+  });
+
   it("beats the confirm gate", () => {
     expect(() =>
       enforceGates(
@@ -260,6 +290,7 @@ describe("gate hints never explain how to enable writes", () => {
 describe("path helpers", () => {
   it("reads the first subscription segment and tolerates query strings", () => {
     expect(subscriptionOfPath(`${SUB_PATH}/resourceGroups/rg-demo`)).toBe(SUB);
+    expect(subscriptionOfPath(`/%73ubscriptions/${SUB}`)).toBe(SUB);
     expect(subscriptionOfPath(`${SUB_PATH}?api-version=2022-12-01`)).toBe(SUB);
     expect(subscriptionOfPath("/providers/Microsoft.Management/managementGroups/mg1")).toBeUndefined();
   });

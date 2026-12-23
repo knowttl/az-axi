@@ -38,9 +38,9 @@ export interface Profile {
   description?: string;
   /** Only ever set by hand-editing the config file; no az-axi command writes it. */
   allowWrites?: boolean;
-  /** Management groups named writes may target; hand-edited like allowWrites. */
+  /** Management groups named writes may target. Hand-edited like allowWrites. */
   writeManagementGroups?: string[];
-  /** Lets named writes target tenant-level scopes; hand-edited like allowWrites. */
+  /** Lets named writes target tenant-level scopes. Hand-edited like allowWrites. */
   writeTenant?: boolean;
 }
 

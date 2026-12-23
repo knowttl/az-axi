@@ -5,8 +5,9 @@ import { AxiError } from "axi-sdk-js";
 import { KqlError, responseDiagnostics, responseInvalid, type KqlDiagnostic } from "./errors.js";
 import { resolveCredential } from "./auth.js";
 import { tokenEnvFor, type Resource, type ResolvedProfile } from "./config.js";
-import { assertNotReadOnlyForced, enforceGates, type GateOptions } from "./gates.js";
+import { API_WRITES_NEED_ALLOW_WRITES, assertNotReadOnlyForced, assertProfileAllowsWrites, enforceGates, type GateOptions } from "./gates.js";
 import { assertReadOnlyBoundary, classifyRequest, type RequestClass, type RequestShape } from "./policy.js";
+import { canonicalSegments } from "./requestPath.js";
 import { assertEffectAllows } from "./registry.js";
 import { workspaceCustomerIdCommand } from "./queries.js";
 import { REDACTED } from "./redact.js";
@@ -86,6 +87,9 @@ function transportCode(err: unknown): string | undefined {
 export function buildUrl(options: RequestOptions): string {
   const resource = options.resource ?? "arm";
   const host = HOSTS[resource];
+  // The URL parser would fold dot segments and leading slashes, so the raw
+  // path is checked first, with the same reading every gate uses.
+  canonicalSegments(/^[a-z][a-z0-9+.-]*:\/\//i.test(options.path) ? options.path : `/${options.path.replace(/^\/(?!\/)/, "")}`);
   let url: URL;
   try {
     url = /^[a-z][a-z0-9+.-]*:\/\//i.test(options.path)
@@ -137,7 +141,9 @@ export async function sendPassthroughRequest<T = unknown>(
   options: RequestOptions,
 ): Promise<ApiResponse<T>> {
   return transmit<T>(profile, options, (shape, cls) => {
-    if (cls === "write" || cls === "destructive") assertNotReadOnlyForced(shape.method);
+    if (cls !== "write" && cls !== "destructive") return;
+    assertNotReadOnlyForced(shape.method);
+    if (API_WRITES_NEED_ALLOW_WRITES.has(shape.resource)) assertProfileAllowsWrites(profile, shape.method);
   });
 }
 
@@ -150,7 +156,7 @@ async function transmit<T>(
   const resource = options.resource ?? "arm";
   const method = (options.method ?? "GET").toUpperCase();
   const url = buildUrl(options);
-  const shape = { resource, method, path: new URL(url).pathname };
+  const shape = { resource, method, path: new URL(url).pathname, body: options.body };
   const cls = classifyRequest(shape);
   const isWrite = cls !== "read" && cls !== "query";
   assertReadOnlyBoundary(shape, cls);

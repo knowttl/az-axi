@@ -183,7 +183,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const profile = profileFromArgs(args);
   const url = buildUrl({ resource, path, query, apiVersion });
   const requestUrl = new URL(url);
-  const cls = classifyRequest({ resource, method, path: requestUrl.pathname });
+  const cls = classifyRequest({ resource, method, path: requestUrl.pathname, body });
   const classifiedWrite = cls === "write" || cls === "destructive";
   const isWrite = resource === "arm" && classifiedWrite;
 

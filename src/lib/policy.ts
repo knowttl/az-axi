@@ -1,5 +1,6 @@
 import { AxiError } from "axi-sdk-js";
 import type { Resource } from "./config.js";
+import { actionName, canonicalSegments } from "./requestPath.js";
 
 /**
  * The only place requests are classified (PLAN.md Section 6.13.1).
@@ -12,6 +13,8 @@ export interface RequestShape {
   method: string;
   /** Path, optionally with a query string. */
   path: string;
+  /** Parsed JSON body. Graph and Log Analytics bodies are checked for credential fields and `$batch` parts. */
+  body?: unknown;
 }
 
 /** POST actions that return credentials (final path segment, case-insensitive). */
@@ -63,6 +66,22 @@ export const GRAPH_CREDENTIAL_SEGMENTS: readonly string[] = [
   "updatePasswordSingleSignOnCredentials",
   "temporaryAccessPassMethods",
   "secrets",
+  "uploadSecret",
+  "uploadPkcs12",
+  "uploadCertificate",
+];
+
+/**
+ * Graph and Log Analytics body fields that carry a credential, matched without
+ * case at any depth, so a credential cannot be set through an ordinary PATCH or
+ * POST of the object that holds it.
+ */
+export const CREDENTIAL_BODY_FIELDS: readonly string[] = [
+  "passwordCredentials",
+  "passwordCredential",
+  "keyCredentials",
+  "keyCredential",
+  "passwordProfile",
 ];
 
 /** POST actions that destroy or disrupt a resource (final path segment, case-insensitive). */
@@ -96,24 +115,15 @@ export const PROTECTED_AUTHORIZATION_TYPES: readonly string[] = [
 const lower = (values: readonly string[]) => new Set(values.map((v) => v.toLowerCase()));
 const SECRET_SET = lower(SECRET_ACTIONS);
 const GRAPH_CREDENTIAL_SET = lower(GRAPH_CREDENTIAL_SEGMENTS);
+const CREDENTIAL_FIELD_SET = lower(CREDENTIAL_BODY_FIELDS);
 const SECRET_PARAMETER_SET = lower(SECRET_PARAMETER_ACTIONS);
 const DESTRUCTIVE_SET = lower(DESTRUCTIVE_ACTIONS);
 const PROTECTED_SET = lower(PROTECTED_AUTHORIZATION_TYPES);
 const GUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Lower-cased, percent-decoded, non-empty path segments; ARM decodes segments before routing. */
+/** Canonical path segments (see requestPath.ts), refused when a spelling could reach another scope. */
 function segmentsOf(path: string): string[] {
-  const bare = path.split(/[?#]/, 1)[0] ?? "";
-  return bare
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment).toLowerCase();
-      } catch {
-        return segment.toLowerCase();
-      }
-    });
+  return canonicalSegments(path);
 }
 
 function isQueryPost(resource: Resource, s: string[]): boolean {
@@ -207,19 +217,82 @@ function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
     (route[0] === "host" && route[1] === "default"));
 }
 
-export function classifyRequest({ resource, method, path }: RequestShape): RequestClass {
+const SEVERITY: readonly RequestClass[] = ["read", "query", "write", "destructive", "secret"];
+const BATCH_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+
+function batchUnreadable(reason: string): never {
+  throw new AxiError(`refusing $batch: ${reason}`, "VALIDATION_ERROR", [
+    "Each part needs a method, a relative url (Graph) or path (Log Analytics) and, if any, a JSON object body",
+    "Send the parts as separate requests when a batch cannot be read completely",
+  ]);
+}
+
+/** Any object key, at any depth, that names a credential field. */
+function hasCredentialField(body: unknown): boolean {
+  const stack: unknown[] = [body];
+  while (stack.length) {
+    const value = stack.pop();
+    if (Array.isArray(value)) stack.push(...value);
+    else if (value !== null && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        if (CREDENTIAL_FIELD_SET.has(key.split("@", 1)[0]!.toLowerCase())) return true;
+        stack.push(child);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * A Graph or Log Analytics `$batch` is as severe as its most severe part. Every
+ * part goes through classifyRequest itself, and a batch that cannot be read
+ * completely is refused.
+ */
+function classifyBatch(resource: Resource, s: string[], body: unknown): RequestClass {
+  const requests = body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as { requests?: unknown }).requests : undefined;
+  if (!Array.isArray(requests) || requests.length === 0) batchUnreadable("the body needs a non-empty requests array");
+  let worst: RequestClass = "query";
+  for (const part of requests) {
+    if (part === null || typeof part !== "object" || Array.isArray(part)) batchUnreadable("every part must be an object");
+    const { method, url, path, workspace, body: partBody } = part as Record<string, unknown>;
+    if (typeof method !== "string" || !BATCH_METHODS.has(method.toUpperCase())) batchUnreadable("every part needs a known method");
+    if (partBody !== undefined && (partBody === null || typeof partBody !== "object")) batchUnreadable("a part body must be a JSON object or array");
+    const target = resource === "graph" ? url : path;
+    if (typeof target !== "string" || target === "" || /^[a-z][a-z0-9+.-]*:/i.test(target)) {
+      batchUnreadable(`every part needs a relative ${resource === "graph" ? "url" : "path"}`);
+    }
+    const relativePath = target.split(/[?#]/, 1)[0]!;
+    const query = target.slice(relativePath.length);
+    const root = resource === "graph"
+      ? `/${s[0]}`
+      : typeof workspace === "string" ? `/${s[0]}/workspaces/${encodeURIComponent(workspace)}` : `/${s[0]}`;
+    const partPath = `${root}/${relativePath.replace(/^\//, "")}`;
+    canonicalSegments(partPath);
+    const cls = classifyRequest({ resource, method, path: `${partPath}${query}`, body: partBody });
+    if (SEVERITY.indexOf(cls) > SEVERITY.indexOf(worst)) worst = cls;
+  }
+  return worst;
+}
+
+export function classifyRequest({ resource, method, path, body }: RequestShape): RequestClass {
   const verb = method.toUpperCase();
   if (verb === "GET" || verb === "HEAD") return "read";
   const s = segmentsOf(path);
-  const last = s[s.length - 1] ?? "";
-  if (resource === "graph" && s.some((segment) => GRAPH_CREDENTIAL_SET.has(segment) || CREDENTIAL_ACTION.test(segment))) return "secret";
+  const actions = s.map(actionName);
+  const last = actions[actions.length - 1] ?? "";
+  if (resource !== "arm") {
+    if (actions.some((action) => GRAPH_CREDENTIAL_SET.has(action) || SECRET_SET.has(action) || CREDENTIAL_ACTION.test(action))) return "secret";
+    if (hasCredentialField(body)) return "secret";
+    if (verb === "POST" && last === "$batch") return classifyBatch(resource, s, body);
+  }
   if (verb === "POST") {
     if (isQueryPost(resource, s)) return "query";
     if (resource === "arm" && isSentinelIncidentRelatedRead(s)) return "query";
     if (resource === "arm" && isPolicyStateQueryRead(s)) return "query";
     if (SECRET_SET.has(last) || CREDENTIAL_ACTION.test(last) || (resource === "arm" && isCredentialAction(s, verb))) return "secret";
     if (s[s.length - 6] === "providers" && s[s.length - 5] === "microsoft.search" &&
-        s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(s[s.length - 2] ?? "")) return "secret";
+        s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(actions[actions.length - 2] ?? "")) return "secret";
     if (DESTRUCTIVE_SET.has(last)) return "destructive";
     return "write";
   }

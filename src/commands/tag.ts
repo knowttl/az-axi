@@ -15,6 +15,7 @@ import { executeWrite } from "../lib/execute.js";
 import { enforceGates } from "../lib/gates.js";
 import { parseTimeoutFlag } from "../lib/lro.js";
 import { assertReadOnlyBoundary, classifyRequest } from "../lib/policy.js";
+import { canonicalSegments } from "../lib/requestPath.js";
 import { REDACTED, redact } from "../lib/redact.js";
 import { commandMeta, TAG_UPDATE_FLAGS } from "../lib/registry.js";
 import { shortenResourceId } from "../lib/scope.js";
@@ -23,8 +24,7 @@ import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 export const meta = commandMeta("tag");
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SUBSCRIPTION_SEGMENT = /^\/subscriptions\/([^/?#]+)/i;
-const TAGS_WRAPPER = /\/providers\/microsoft\.resources\/tags(?:\/|$)/i;
+
 const OPERATIONS = { merge: "Merge", delete: "Delete" } as const;
 type Operation = (typeof OPERATIONS)[keyof typeof OPERATIONS];
 const PROTECTION =
@@ -44,7 +44,6 @@ function invalid(message: string): never {
 }
 
 type TagParent = { kind: "subscription" | "management-group"; id: string };
-const MANAGEMENT_GROUP_SEGMENT = /^\/providers\/microsoft\.management\/managementgroups\/([^/?#]+)/i;
 
 /**
  * Exactly one explicit parent: a subscription GUID, or a management group
@@ -85,26 +84,33 @@ function parseScope(raw: string | undefined, parent: TagParent): string {
   const id = raw.trim();
   if (!id.startsWith("/")) invalid("--resource-id must be the full ARM ID from the leading slash");
   if (/[?#]/.test(id)) invalid("--resource-id takes a bare ARM ID without query or fragment");
-  const scope = id.replace(/\/+$/, "");
+  const scope = id.replace(/\/$/, "");
   if (!scope) invalid("--resource-id must be the full ARM ID from the leading slash");
-  if (TAGS_WRAPPER.test(scope)) {
+  // The same canonical reading the client and gates use: double slashes, dot
+  // segments and double encoding are refused, so the checked parent is the sent one.
+  let segments: string[];
+  try {
+    segments = canonicalSegments(scope);
+  } catch (error) {
+    invalid(`--resource-id is not one plain ARM ID: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (segments.some((segment, i) => segment === "providers" && segments[i + 1] === "microsoft.resources" && segments[i + 2] === "tags")) {
     invalid("--resource-id takes the tagged scope, not its Microsoft.Resources/tags wrapper");
   }
   if (parent.kind === "management-group") {
-    const group = MANAGEMENT_GROUP_SEGMENT.exec(scope);
-    if (!group) invalid("--resource-id must start with /providers/Microsoft.Management/managementGroups/<name> with --management-group");
-    if (group[1]!.toLowerCase() !== parent.id.toLowerCase()) invalid("--resource-id conflicts with --management-group <name>");
+    if (segments[0] !== "providers" || segments[1] !== "microsoft.management" || segments[2] !== "managementgroups" || segments[3] === undefined) {
+      invalid("--resource-id must start with /providers/Microsoft.Management/managementGroups/<name> with --management-group");
+    }
+    if (segments[3] !== parent.id.toLowerCase()) invalid("--resource-id conflicts with --management-group <name>");
     return scope;
   }
-  const subscription = parent.id;
-  const match = SUBSCRIPTION_SEGMENT.exec(scope);
-  if (!match || !GUID.test(match[1]!)) {
+  if (segments[0] !== "subscriptions" || !GUID.test(segments[1] ?? "")) {
     invalid("--resource-id must start with /subscriptions/<id>, or with a management group and --management-group");
   }
-  if (match[1]!.toLowerCase() !== subscription.toLowerCase()) {
+  if (segments[1] !== parent.id.toLowerCase()) {
     invalid("--resource-id conflicts with --subscription <id>");
   }
-  if (scope.toLowerCase() === match[0].toLowerCase()) {
+  if (segments.length === 2) {
     invalid("--resource-id must identify a resource or resource group; subscription-only scopes are not supported");
   }
   return scope;
