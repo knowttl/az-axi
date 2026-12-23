@@ -16,7 +16,7 @@ Update the row of a file in the same commit that changes it.
 | `src/lib/config.ts` | `src/lib/config.ts` | Strict version 1 Azure profiles and SecretRefs, XDG/Windows paths with hard-cut legacy errors, private atomic writes and checked reads, validated reference names, isolated env profiles and flag overrides, tenantId and deprecated AZ_AXI_TENANT/tokenEnv aliases, ambient `az` exception, fail-closed AZ_AXI_READ_ONLY and fixed write subscription allowlists |
 | `src/lib/context.ts` | `src/lib/context.ts` | Profile flags are the Azure selector set; selected file profiles ignore env scope overrides; `subcommandOf` throws a `VALIDATION_ERROR` instead of a plain `Error` |
 | `src/lib/format.ts` | `src/lib/format.ts` | none |
-| `src/lib/paths.ts` | `src/lib/paths.ts` | none |
+| `src/lib/paths.ts` | `src/lib/paths.ts` | `collapseHomeDirectory` shortens only paths inside a non-empty home directory, ignoring trailing separators on the home directory |
 | `src/lib/stdin.ts` | `src/lib/stdin.ts` | Defaults to the in-process test stream from [runtime.ts](src/lib/runtime.ts) when one is set |
 
 ## Copied tooling files

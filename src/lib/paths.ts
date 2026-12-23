@@ -1,8 +1,10 @@
 import { homedir } from "node:os";
 
 export function collapseHomeDirectory(path: string, homeDir = homedir()): string {
-  if (!path.startsWith(homeDir)) return path;
-  return `~${path.slice(homeDir.length)}`;
+  const home = homeDir.replace(/[\\/]+$/, "");
+  return homeDir && path.startsWith(home) && /[\\/]/.test(path.charAt(home.length))
+    ? `~${path.slice(home.length)}`
+    : path;
 }
 
 export function homeHeader(description: string): Record<string, string> {
