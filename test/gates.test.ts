@@ -167,6 +167,8 @@ describe("gate 3: subscription scope", () => {
     `/subscriptions/${SUB}/resourceGroups/rg%2fdemo`,
     `/subscriptions/${SUB}/resourceGroups/rg%252e%252e`,
     "/providers/Microsoft.Management/managementGroups/mg-demo/../mg-other",
+    `https://management.azure.com\\subscriptions\\${OTHER_SUB}/resourceGroups/rg-x`,
+    "https://management.azure.com\\providers\\Microsoft.Management\\managementGroups\\mg-other",
     "/providers/Microsoft.Management/managementGroups/mg-demo/%2E%2E/mg-other",
   ])("refuses the ambiguous scope %s before any other gate decides", (path) => {
     const wide = writer({ writeManagementGroups: ["mg-demo"], writeTenant: true });

@@ -69,6 +69,7 @@ export const GRAPH_CREDENTIAL_SEGMENTS: readonly string[] = [
   "uploadSecret",
   "uploadPkcs12",
   "uploadCertificate",
+  "changePassword",
 ];
 
 /**
@@ -82,6 +83,7 @@ export const CREDENTIAL_BODY_FIELDS: readonly string[] = [
   "keyCredentials",
   "keyCredential",
   "passwordProfile",
+  "federatedIdentityCredentials",
 ];
 
 /** POST actions that destroy or disrupt a resource (final path segment, case-insensitive). */
@@ -227,6 +229,14 @@ function batchUnreadable(reason: string): never {
   ]);
 }
 
+const BATCH_PART_KEYS = new Set(["method", "url", "path", "workspace", "body"]);
+
+/** A key in another case could be the one the service reads, so it is refused instead of ignored. */
+function assertExactKeys(value: object, names: ReadonlySet<string>): void {
+  const odd = Object.keys(value).find((key) => !names.has(key) && names.has(key.toLowerCase()));
+  if (odd !== undefined) batchUnreadable(`the key '${odd}' must be written in lower case`);
+}
+
 /** Any object key, at any depth, that names a credential field. */
 function hasCredentialField(body: unknown): boolean {
   const stack: unknown[] = [body];
@@ -249,15 +259,17 @@ function hasCredentialField(body: unknown): boolean {
  * completely is refused.
  */
 function classifyBatch(resource: Resource, s: string[], body: unknown): RequestClass {
+  if (body !== null && typeof body === "object") assertExactKeys(body, new Set(["requests"]));
   const requests = body !== null && typeof body === "object" && !Array.isArray(body)
     ? (body as { requests?: unknown }).requests : undefined;
   if (!Array.isArray(requests) || requests.length === 0) batchUnreadable("the body needs a non-empty requests array");
   let worst: RequestClass = "query";
   for (const part of requests) {
     if (part === null || typeof part !== "object" || Array.isArray(part)) batchUnreadable("every part must be an object");
+    assertExactKeys(part, BATCH_PART_KEYS);
     const { method, url, path, workspace, body: partBody } = part as Record<string, unknown>;
     if (typeof method !== "string" || !BATCH_METHODS.has(method.toUpperCase())) batchUnreadable("every part needs a known method");
-    if (partBody !== undefined && (partBody === null || typeof partBody !== "object")) batchUnreadable("a part body must be a JSON object or array");
+    if (partBody !== undefined && partBody !== null && typeof partBody !== "object") batchUnreadable("a part body must be a JSON object or array");
     const target = resource === "graph" ? url : path;
     if (typeof target !== "string" || target === "" || /^[a-z][a-z0-9+.-]*:/i.test(target)) {
       batchUnreadable(`every part needs a relative ${resource === "graph" ? "url" : "path"}`);

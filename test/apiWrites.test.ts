@@ -289,7 +289,12 @@ describe("api passthrough writes", () => {
     ["PATCH", "/v1.0/users/user1", { passwordProfile: { forceChangePasswordNextSignIn: true } }],
     ["POST", "/v1.0/users", { displayName: "a", nested: [{ deeper: { PasswordProfile: {} } }] }],
     ["POST", "/v1.0/applications", { api: { x: { "keyCredentials@odata.type": "#Collection" } } }],
-  ])("refuses a Graph %s %s whose body carries a credential field at any depth", async (method, path, body) => {
+    ["POST", "/v1.0/applications", { displayName: "a", federatedIdentityCredentials: [{ name: "x" }] }],
+    ["POST", "/v1.0/applications/app1/addPassword;v=1", {}],
+    ["POST", "/v1.0/applications/app1/addPassword.", {}],
+    ["POST", "/v1.0/applications/app1/addPassword%20", {}],
+    ["POST", "/v1.0/me/changePassword", { currentPassword: "x", newPassword: "y" }],
+  ])("refuses a Graph %s %s whose path or body carries a credential in another spelling or depth", async (method, path, body) => {
     writer();
     await expect(run([method, path, "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "READ_ONLY" });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -314,6 +319,10 @@ describe("api passthrough writes", () => {
     { requests: [{ id: "1", method: "GET", url: "https://graph.microsoft.com/v1.0/me" }] },
     { requests: [{ id: "1", method: "POST", url: "/users", body: "eyJwYXNzd29yZFByb2ZpbGUiOnt9fQ==" }] },
     { requests: [{ id: "1", method: "GET", url: "/users/../applications/app1/addPassword" }] },
+    { requests: [{ id: "1", method: "GET", url: "/me" }], Requests: [{ id: "2", method: "POST", url: "/applications/app1/addPassword" }] },
+    { requests: [{ id: "1", method: "GET", url: "/me", Url: "/applications/app1/addPassword" }] },
+    { requests: [{ id: "1", method: "GET", Method: "POST", url: "/me" }] },
+    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", BODY: { displayName: "x" } }] },
   ])("refuses a Graph batch that cannot be read completely %j", async (body) => {
     writer();
     await expect(run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
@@ -328,7 +337,7 @@ describe("api passthrough writes", () => {
   });
 
   it("sends a Graph $batch of reads as a read, even without allowWrites", async () => {
-    const body = { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "GET", url: "users/user1?$select=id" }] };
+    const body = { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "GET", url: "users/user1?$select=id", body: null }] };
     await run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)]);
     expect(fetchMock).toHaveBeenCalledOnce();
   });

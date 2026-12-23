@@ -35,19 +35,20 @@ export function canonicalSegment(raw: string, path = raw): string {
 
 /**
  * The action a canonical segment names: a Graph or Log Analytics namespace
- * prefix (`microsoft.graph.addPassword`) and trailing parentheses
- * (`addPassword()`) removed. Scope names compare in canonical form, actions in
- * this form.
+ * prefix (`microsoft.graph.addPassword`), trailing parentheses
+ * (`addPassword()`), `;` parameters and trailing dots or spaces removed. Scope
+ * names compare in canonical form, actions in this form. Resource names may hold
+ * a `;`, as backup containers do, so it is not refused.
  */
 export function actionName(segment: string): string {
-  const bare = segment.replace(/\(.*$/, "");
+  const bare = segment.replace(/[(;].*$/, "").replace(/[. ]+$/, "");
   const parts = bare.split(".");
   return parts.length >= 3 && parts[0] === "microsoft" ? parts.at(-1)! : bare;
 }
 
 /** The raw path of a relative path or an absolute URL, without query or fragment. */
 function rawPathOf(path: string): string {
-  const withoutAuthority = path.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, "");
+  const withoutAuthority = path.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]*/i, "");
   return withoutAuthority.split(/[?#]/, 1)[0] ?? "";
 }
 

@@ -94,10 +94,10 @@ Unknown versions, handlers and operations never become reads based on a verb or 
 ### Writes
 
 **Named write commands are disabled by default, including previews.**
-A human must hand-edit the intended profile with `"allowWrites": true` and a non-empty `subscriptions` list.
+A human must hand-edit the intended profile with `"allowWrites": true` and at least one write scope: a non-empty `subscriptions` list, `writeManagementGroups` or `writeTenant`.
 Find the file with `az-axi config path`.
 Enabling named writes requires a valid profile edit outside az-axi.
-For direct ARM requests, see [REST passthrough writes](#rest-passthrough-writes).
+For direct requests to ARM, Graph and Log Analytics, see [REST passthrough writes](#rest-passthrough-writes).
 Named writes target ARM.
 The `api` passthrough also sends Graph and Log Analytics writes when the profile has `allowWrites`, and the service decides what the identity may change.
 Recognized credential-returning actions are blocked before authentication on every path, including `api`.
@@ -135,10 +135,10 @@ Destructive operations also need confirmation; an NSG Deny rule can cut live tra
 | `security alert update` (legacy `defender alerts update`) | One explicit subscription ID, location and alert name; status `dismiss`, `resolve` or `activate`; bodyless POST | Matching status is a no-op; explicit `--if-match` is forwarded but the API documents no ETag guarantee |
 | `sentinel incident update` | One explicit subscription ID and incident selected by name/GUID/number with workspace selectors, or full `--ids`; updates status, severity, owner or classification through GET-merge-PUT | Unchanged incident is a no-op; `--if-match` pins a reviewed ETag when supported, otherwise the fresh read's ETag is used when available |
 | `sentinel incident comment create` | One explicit subscription ID, incident selected with `--incident-id` and workspace selectors or `--ids`, plus `--message`; appends one comment | Every invocation generates a new GUID, including execution after preview; repeating execution adds another comment |
-| `tag update` | One exact resource/group `--resource-id` and explicit subscription ID; `merge` adds/overwrites named tags, `delete` removes names; `replace` is refused | Unchanged tags are a no-op; missing tags preview creation for merge or a no-op for delete; reviewed/fresh ETags are used when available but the API documents no guarantee |
+| `tag update` | One exact resource/group `--resource-id` and an explicit subscription ID, or `--management-group <name>` for a scope under it; `merge` adds/overwrites named tags, `delete` removes names; `replace` is refused | Unchanged tags are a no-op; missing tags preview creation for merge or a no-op for delete; reviewed/fresh ETags are used when available but the API documents no guarantee |
 | `network nsg rule create` | One existing NSG selected by `--nsg-name` plus resource group, or NSG `--ids`; explicit subscription ID, new rule name and priority 100-4096; Deny only | Existing name or priority is refused; best-effort child PUT, with no conditional header or `--if-match` support |
 
-Native writes require an explicit subscription ID, not a name or implicit profile/environment scope.
+Named writes require an explicit subscription ID, or a management group name for `tag update`, not a subscription name or implicit profile/environment scope.
 Sentinel closing requires classification, and concrete classification requires a reason; use leaf help for allowed values.
 Tag names match case-insensitively; conflicting values are refused, and delete ignores supplied values.
 For `merge`, tag values containing `***redacted***` are refused in both previews and execution; replace redacted hints with the original value, which must not contain the marker.
@@ -174,7 +174,7 @@ The passthrough applies these access checks before authentication:
 1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
 2. Recognized credential-returning actions are refused with `READ_ONLY`.
-3. Graph and Log Analytics writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), Temporary Access Passes, key listings and `reset`/`generate`-style credential actions.
+3. Graph and Log Analytics writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password changes, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), Temporary Access Passes, key listings and `reset`/`generate`-style credential actions.
    A body with `passwordCredentials`, `keyCredentials`, `passwordProfile` or their singular forms at any depth is refused the same way.
    Credential routes stay blocked until the owner decides how tools treat secrets.
 4. A Graph or Log Analytics `$batch` is as severe as its most severe part, and every part goes through the same classification.

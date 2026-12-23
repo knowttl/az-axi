@@ -101,7 +101,7 @@ export function buildUrl(options: RequestOptions): string {
     ]);
   }
   // The bearer token must only ever go to the host it was minted for.
-  if (url.protocol !== "https:" || url.host !== host) {
+  if (url.protocol !== "https:" || url.host !== host || url.username || url.password) {
     throw new AxiError(`refusing to send a ${resource} token to '${url.host}'`, "VALIDATION_ERROR", [
       `Requests for --resource ${resource} must target https://${host}`,
     ]);

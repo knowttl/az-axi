@@ -193,7 +193,7 @@ function investigationGuide(npx: string): string[] {
     "Generic `api` is policy-dependent and must not be allowlisted wholesale; `config init` and `setup hooks` change local files.",
     "Write previews are outside the read allowlist; named write execution needs profile write gates, human approval and `--execute`, plus confirmation for destructive operations.",
     "`api` sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`, unless `AZ_AXI_READ_ONLY=1`.",
-    "Credential-returning actions and writes to Microsoft Graph or Log Analytics are always refused.",
+    "Actions that create or return credentials are always refused.",
     "",
     "### Help and failures",
     "",
