@@ -6,8 +6,9 @@ import { profileFromArgs } from "../lib/context.js";
 import { assertOperationUrl, LRO_HOST, operationUrls, opStatusCommand } from "../lib/lro.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 import { readStdinIfPiped } from "../lib/stdin.js";
-import { countLine, cutHidden, pickFields, truncate } from "../lib/format.js";
+import { countLine, pickFields, truncate, truncateRaw } from "../lib/format.js";
 import { hideRawText } from "../lib/redact.js";
+import { assertHostedResource } from "../lib/gates.js";
 import { inspectRequest } from "../lib/policy.js";
 import { API_METHOD_EFFECTS, commandFlags, commandMeta } from "../lib/registry.js";
 import type { Resource, ResolvedProfile } from "../lib/config.js";
@@ -78,7 +79,7 @@ function operationFields(response: ApiResponse<unknown>, profile: ResolvedProfil
       const validated = buildUrl({
         path: assertOperationUrl(path),
         apiVersion: rooted ? requestUrl.searchParams.get("api-version") ?? undefined : undefined,
-      });
+      }, profile);
       const operationUrl = rooted ? validated : candidate;
       return { operationUrl, help: [`\`${opStatusCommand(operationUrl, profile)}\``] };
     } catch (error) {
@@ -182,9 +183,11 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   }
 
   const profile = profileFromArgs(args);
-  const url = buildUrl({ resource, path, query, apiVersion });
+  const url = buildUrl({ resource, method, path, query, apiVersion }, profile);
   const requestUrl = new URL(url);
-  const { cls } = inspectRequest({ resource, method, path: requestUrl.pathname, body });
+  const shape = { resource, method, path: requestUrl.pathname, body };
+  assertHostedResource(profile, shape);
+  const { cls } = inspectRequest(shape);
   const classifiedWrite = cls === "write" || cls === "destructive";
   const isWrite = resource === "arm" && classifiedWrite;
 
@@ -200,10 +203,10 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const operation = acceptedWrite ? operationFields(first, profile, requestUrl) : undefined;
 
   if (rawFlag || typeof first.body === "string") {
-    const text = hideRawText(typeof first.body === "string" ? first.body : JSON.stringify(first.body) ?? "");
+    const text = typeof first.body === "string" ? first.body : JSON.stringify(first.body) ?? "";
     return {
       status: first.status,
-      body: full ? text : cutHidden(text, STRING_TRUNCATE).text,
+      body: full ? hideRawText(text) : truncateRaw(text, STRING_TRUNCATE).text,
       ...operation,
     };
   }

@@ -53,6 +53,10 @@ type TagParent = { kind: "subscription" | "management-group"; id: string };
 function explicitParent(args: ParsedArgs): TagParent {
   const managementGroup = flagText(args, "management-group");
   if (managementGroup !== undefined) {
+    const profile = profileFromArgs(args);
+    if (profile.hosted && !profile.writeManagementGroups?.length) {
+      throw new AxiError("tag updates require one subscription, not a management group", "VALIDATION_ERROR", ["Pass --subscription <id>"]);
+    }
     if (flagList(args, "subscription") !== undefined) {
       throw new AxiError("pass either --subscription or --management-group, not both", "VALIDATION_ERROR", ["Run `az-axi tag update --help`"]);
     }

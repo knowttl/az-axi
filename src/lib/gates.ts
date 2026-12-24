@@ -1,6 +1,6 @@
 import { AxiError } from "axi-sdk-js";
 import { profileAllowsWrites, readOnlyForced, secretsShown, type ResolvedProfile } from "./config.js";
-import { DESTRUCTIVE_ACTIONS, type RequestClass, type RequestInspection, type RequestShape } from "./policy.js";
+import { DESTRUCTIVE_ACTIONS, onlyReads, type RequestClass, type RequestInspection, type RequestShape } from "./policy.js";
 import { SHOW_SECRETS_HINT } from "./redact.js";
 import { canonicalSegments } from "./requestPath.js";
 import { formatFlagValue } from "./shell.js";
@@ -96,11 +96,20 @@ export function assertNotReadOnlyForced(method: string): void {
 /**
  * The `api` write gate: the same read/write setting as named writes, without
  * their scope lists. A hosted profile keeps the 0.1 rule, where ARM writes
- * ignore `allowWrites` and Graph and Log Analytics writes need it.
+ * ignore `allowWrites` and nothing else is written to.
  */
 export function assertPassthroughWriteAllowed(profile: ResolvedProfile, request: RequestShape): void {
   assertNotReadOnlyForced(request.method);
-  if (!profile.hosted || request.resource !== "arm") assertProfileAllowsWrites(profile, request.method);
+  if (!profile.hosted) assertProfileAllowsWrites(profile, request.method);
+}
+
+/** A hosted profile only reads from Graph and Log Analytics, as in 0.1. A `$batch` counts as a write there. */
+export function assertHostedResource(profile: ResolvedProfile, request: RequestShape): void {
+  if (!profile.hosted || request.resource === "arm" || onlyReads(request)) return;
+  throw new AxiError(`blocked: ${request.method.toUpperCase()} requests to ${request.resource} are not supported`, "READ_ONLY", [
+    `az-axi only reads from ${request.resource}`,
+    "Writes are limited to Azure Resource Manager (--resource arm)",
+  ]);
 }
 
 /**
@@ -125,10 +134,14 @@ export function assertCredentialAllowed(profile: ResolvedProfile, request: Reque
   }
 }
 
-/** A scope list restricts named writes only when present; a hosted profile keeps the 0.1 lists, where absent names nothing. */
-function writeScopeAllowed(profile: ResolvedProfile, subscription: string | undefined, managementGroup: string | undefined): boolean {
+/**
+ * A scope list restricts named writes only when present. A hosted profile keeps the 0.1 lists, where
+ * absent names nothing and the path must spell the subscription without percent-encoding.
+ */
+function writeScopeAllowed(profile: ResolvedProfile, path: string, subscription: string | undefined, managementGroup: string | undefined): boolean {
   const names = (list: readonly string[] | undefined, value: string) =>
     list === undefined ? !profile.hosted : list.some((item) => item.toLowerCase() === value);
+  if (profile.hosted && subscription !== undefined && !`${barePath(path).toLowerCase()}/`.startsWith(`/subscriptions/${subscription}/`)) return false;
   if (subscription !== undefined) return names(profile.writeSubscriptions, subscription);
   if (managementGroup !== undefined) return names(profile.writeManagementGroups, managementGroup);
   return profile.hosted ? profile.writeTenant === true : profile.writeTenant !== false;
@@ -162,7 +175,7 @@ export function enforceGates(
   // so a flag cannot widen it), `writeManagementGroups`, or `writeTenant: false`.
   const subscription = subscriptionOfPath(request.path);
   const managementGroup = subscription === undefined ? managementGroupOfPath(request.path) : undefined;
-  if (!writeScopeAllowed(profile, subscription, managementGroup)) {
+  if (!writeScopeAllowed(profile, request.path, subscription, managementGroup)) {
     throw new AxiError(
       subscription !== undefined
         ? `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`

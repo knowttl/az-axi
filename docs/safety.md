@@ -120,7 +120,8 @@ A write's own secrets, tag values under a secret name, are hidden where Azure's 
 Text that holds `token=`, `sig=`, `AccountKey=`, `SharedAccessKey=`, `Password=` or `Pwd=` with a value is hidden, unless the value is exactly `***redacted***`, optionally quoted.
 A `value` is hidden when its record is a Key Vault secret (an `id` with `/secrets/`), a `kubeconfigs` entry, an automation variable with `isEncrypted: true` or an App Service connection string (a `type` such as `SQLAzure`), while an ordinary `{name, value}` pair stays.
 Text that is too long for the answer is cut only after its secrets are hidden, so no part of one is left at the cut, and a text that holds one is hidden whole as with `--full`.
-In a hosted run that leaves `showSecrets` out, only the tool's own credential is hidden before the cut.
+The tool's own credential is found in the original text in every form it can take, overlapping matches are hidden as one, and any secret text around it, such as a JWT that carries it, is hidden with it.
+In a hosted run that leaves `showSecrets` out, text is cut where 0.1 cut it, and a text that 0.1 hid whole stays hidden whole.
 `api --raw` hides the tool's own credential before the text is cut.
 With secret values hidden, raw text that parses as JSON, or as one JSON value per line with or without a byte order mark, hides by field, and any other text hides `"name": "value"` and `name=value` pairs with secret names, `Authorization` headers, `sig=` values, key blocks, JWTs and XML attributes and elements with secret names, and keeps the rest of the text.
 A 401 or 403 answer to a write keeps its status in the message when the reason Azure gave holds a secret, and a reason is hidden before it is cut.
@@ -144,8 +145,12 @@ A hosted run prints the 0.1 help wherever the new text would not hold there.
 A profile's name does not make it hosted, and the marker applies to file, environment and implicit profiles alike.
 In a hosted run a setting that is absent keeps the 0.1 rules.
 Named writes need `allowWrites: true` and a scope the profile names, and `allowWrites: true` without any scope fails with `CONFIG_INVALID`.
-Graph and Log Analytics `api` writes need `allowWrites: true`, and ARM `api` writes are sent as before.
-While `showSecrets` is absent, every request that sets or returns a credential is refused with `READ_ONLY`, and answers, raw text included, are printed exactly as 0.1 printed them, without the `secretsHidden` line, apart from the tool's own credential, which is always hidden.
+Graph and Log Analytics are only read, whatever `allowWrites` says, so every other request to them, `$batch` included, is refused with `READ_ONLY`, and ARM `api` writes are sent as before.
+`tag update --management-group` is refused until the profile names a management group in `writeManagementGroups`, and the subscription in the path of a named write must be spelled without percent-encoding.
+`--no-truncate` is not a flag of a hosted run, and an ARM resource ID in a Resource Graph cell is cut like any other text.
+A read is sent with every path spelling 0.1 sent, while a write with a double slash, an encoded slash or a dot segment in its path is refused as elsewhere.
+While `showSecrets` is absent, every request that sets or returns a credential is refused with `READ_ONLY`, and answers, raw text included, are printed as 0.1 printed them, without the `secretsHidden` line, apart from the tool's own credential, which is always hidden.
+A write refused with 401 or 403 then keeps the 0.1 message, which gives no reason from Azure for a rejected credential.
 `config list`, `config init` and `doctor` show the 0.1 write labels.
 `showSecrets: false` hides secret values with the rules above, and `showSecrets: true` shows them.
 

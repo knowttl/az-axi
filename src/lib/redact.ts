@@ -8,9 +8,10 @@ export const REDACTED = "***redacted***";
  * values are hidden only when one is still visible in what is printed.
  */
 const HIDDEN_MARK = `***hidden-${randomUUID()}***`;
+/** Any string holding this mark is hidden whole: its text matched a rule for whole strings before part of it was replaced. */
+const WHOLE_MARK = `***whole-${randomUUID()}***`;
 const MIN_ENCODED_SECRET = 8;
 const exactSecrets = new Set<string>();
-let sortedSecrets: string[] | undefined;
 export const SHOW_SECRETS_HINT = "A human can set showSecrets: true in the profile, or AZ_AXI_SHOW_SECRETS=1 for an environment profile, to show them";
 /**
  * How secret values Azure returns are printed. `hidden` hides them and says so,
@@ -57,13 +58,77 @@ export function registerSecret(value: string): void {
       exactSecrets.add(core.replaceAll("/", "\\/"));
     }
   }
-  sortedSecrets = undefined;
+}
+
+/** A part of a text to hide, as start and end offsets in the original. */
+type Range = readonly [start: number, end: number];
+
+function mergeRanges(ranges: readonly Range[]): Range[] {
+  const merged: [number, number][] = [];
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else if (end > start) merged.push([start, end]);
+  }
+  return merged;
+}
+
+/** `text` up to `edge` with every merged range replaced once. A range that reaches past the edge is replaced whole. */
+function replaceRanges(text: string, merged: readonly Range[], mark: (range: Range) => string = () => REDACTED, edge = text.length): string {
+  let out = "", from = 0;
+  for (const range of merged) {
+    if (range[0] >= edge) break;
+    out += text.slice(from, range[0]) + mark(range);
+    from = range[1];
+  }
+  return from < edge ? out + text.slice(from, edge) : out;
+}
+
+/** Like replaceRanges, where a range that is more than one of the tool's own secrets counts as a hidden vendor value. */
+function replaceMarked(text: string, merged: readonly Range[], own: readonly Range[], edge?: number): string {
+  const exact = new Set(own.map(([start, end]) => `${start}-${end}`));
+  return replaceRanges(text, merged, ([start, end]) => (exact.has(`${start}-${end}`) ? REDACTED : HIDDEN_MARK), edge);
+}
+
+/** The offset in `text` where `limit` characters are printed once each merged range reads REDACTED. */
+function edgeFor(text: string, merged: readonly Range[], limit: number): number {
+  let shift = 0;
+  for (const [start, end] of merged) {
+    if (start + shift >= limit) break;
+    if (start + shift + REDACTED.length >= limit) return end;
+    shift += REDACTED.length - (end - start);
+  }
+  return Math.min(text.length, limit - shift);
+}
+
+const MASK = "\uE000";
+/** The same text with each range blanked at equal length, so offsets found in it hold for the original. */
+function mask(text: string, ranges: readonly Range[]): string {
+  let out = "", from = 0;
+  for (const [start, end] of mergeRanges(ranges)) {
+    out += text.slice(from, start) + MASK.repeat(end - start);
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
+function rangesOf(text: string, wanted: string): Range[] {
+  const found: Range[] = [];
+  const form = wanted.includes("%") ? compileForm(wanted) : undefined;
+  const next = (from: number) => (form ? indexOfForm(text, form, from) : text.indexOf(wanted, from));
+  if (wanted) for (let at = next(0); at !== -1; at = next(at + 1)) found.push([at, at + wanted.length]);
+  return found;
+}
+
+/** Every place that holds one of the tool's own secrets, found in the original text, overlaps merged. */
+function ownRanges(text: string): Range[] {
+  const found: Range[] = [];
+  for (const secret of exactSecrets) for (const range of rangesOf(text, secret)) found.push(range);
+  return mergeRanges(found);
 }
 
 function redactRegistered(value: string): string {
-  sortedSecrets ??= [...exactSecrets].sort((a, b) => b.length - a.length);
-  for (const secret of sortedSecrets) value = replaceForm(value, secret, REDACTED);
-  return value;
+  return replaceRanges(value, ownRanges(value));
 }
 
 // A form to find in text. Its percent escapes match with their hex digits in
@@ -103,22 +168,10 @@ function indexOfForm(text: string, form: Form, from: number): number {
   }
   return -1;
 }
-// Replaces one form, left to right. A random credential fails the comparison
-// within a few characters, so only a form that repeats itself costs more time.
-function replaceForm(text: string, form: string, replacement: string): string {
-  if (!form.includes("%")) return text.split(form).join(replacement);
-  const wanted = compileForm(form);
-  let result = "", from = 0;
-  for (let at = indexOfForm(text, wanted, 0); at !== -1; at = indexOfForm(text, wanted, from)) {
-    result += text.slice(from, at) + replacement;
-    from = at + form.length;
-  }
-  return result + text.slice(from);
-}
 
 /** Text redaction for anything printed or journaled: the tool's own secrets, and any unfinished mark. */
 export function redactText(value: string): string {
-  return redactRegistered(value).replaceAll(HIDDEN_MARK, REDACTED);
+  return redactRegistered(value).replaceAll(HIDDEN_MARK, REDACTED).replaceAll(WHOLE_MARK, REDACTED);
 }
 
 /**
@@ -138,9 +191,12 @@ export function hideCallerValues<T>(value: T, secrets: readonly string[]): T {
   if (isPlainObject(value)) return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, hideCallerValues(child, secrets)])) as T;
   return value;
 }
+function callerRanges(text: string, secrets: readonly string[]): Range[] {
+  return secrets.flatMap((secret) => [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"))]
+    .map((match): Range => [match.index, match.index + match[0].length]));
+}
 export function hideCallerWords(text: string, secrets: readonly string[]): string {
-  for (const secret of secrets) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), REDACTED);
-  return text;
+  return replaceRanges(text, mergeRanges(callerRanges(text, secrets)));
 }
 
 /** Replaces every surviving mark with REDACTED and reports whether there was one. */
@@ -148,6 +204,7 @@ export function finishRedaction<T>(value: T): { value: T; hidden: boolean } {
   let hidden = false;
   const finish = (node: unknown): unknown => {
     if (typeof node === "string") {
+      if (node.includes(WHOLE_MARK)) return REDACTED;
       if (!node.includes(HIDDEN_MARK)) return node;
       hidden = true;
       return node.replaceAll(HIDDEN_MARK, REDACTED);
@@ -190,17 +247,85 @@ export function cutBeforeMark(value: string, limit: number): number {
   return end;
 }
 
-/**
- * Text that is about to be cut. Its secrets are hidden as they are in the uncut text, so none is
- * left in part at the edge. A run that does not hide what Azure returns hides only the tool's own.
- */
-export function hideBeforeCut(value: string): string {
-  return secretMode === "hidden" ? redact(value) : redactRegistered(value);
+export interface Cut {
+  text: string;
+  truncated: boolean;
+  total: number;
 }
 
-/** Like hideBeforeCut, for a reason that stays readable around what is hidden in it. */
-export function hideReasonBeforeCut(text: string): string {
-  return secretMode === "legacy" ? redactRegistered(text) : hideVendorReason(text);
+/** Cuts text whose secrets are hidden already. `end` is added when something is cut. */
+export function cutAt(value: string, limit: number, end: (total: number) => string): Cut {
+  const total = printedLength(value);
+  if (total <= limit) return { text: value, truncated: false, total };
+  return { text: value.slice(0, cutBeforeMark(value, limit)) + end(total), truncated: true, total };
+}
+
+/**
+ * Hides the secrets of text over the limit, then cuts it. They are hidden as they are in the uncut text,
+ * so none is left in part at the edge. A run that shows what Azure returns hides only the tool's own.
+ */
+export function cutValue(value: string, limit: number, end: (total: number) => string): Cut {
+  const total = value.length;
+  if (total <= limit) return { text: value, truncated: false, total };
+  if (secretMode === "legacy") return { text: legacyCut(value, limit, end(total)), truncated: true, total };
+  return cutAt(secretMode === "hidden" ? redact(value) : redactRegistered(value), limit, end);
+}
+
+/** Raw answer text up to `limit` characters. */
+export function cutRawText(text: string, limit: number, end: (total: number) => string): Cut {
+  return secretMode === "legacy" ? cutValue(text, limit, end) : cutAt(hideRawText(text), limit, end);
+}
+
+/** Like cutValue, for a vendor reason that stays readable around what is hidden in it. */
+export function cutReason(text: string, limit: number, end = "", callers: readonly string[] = []): string {
+  if (secretMode === "legacy") return legacyCut(text, limit, end);
+  return cutAt(hideVendorReason(text, callers), limit, () => end).text;
+}
+
+/**
+ * Vendor error text for a message of the tool's own, up to `limit` printed characters. `token` is the
+ * credential that was sent and `callers` the secrets the caller sent. `seen` is the text 0.1 worked
+ * on, when it is not just `text` with the token replaced.
+ */
+export function hideErrorText(text: string, options: { token: string; callers?: readonly string[]; limit?: number; seen?: string }): string {
+  const { token, callers = [], limit = Infinity, seen } = options;
+  if (secretMode === "legacy") return legacyCut(text, limit, "", rangesOf(text, token), seen);
+  const own = mergeRanges([...ownRanges(text), ...rangesOf(text, token)]);
+  const replaced = mergeRanges([...own, ...callerRanges(mask(text, own), callers), ...callerRanges(text, callers)]);
+  const edge = edgeFor(text, replaced, limit);
+  const plain = replaceRanges(text, replaced, undefined, edge);
+  if (secretMode === "shown") return plain;
+  return isSecretString(plain) ? WHOLE_MARK : hideAround(text, replaced, edge);
+}
+
+/**
+ * The 0.1 result for text it cut at `limit`, and nothing less hidden: a 0.1 rule for whole strings is
+ * tested on the text 0.1 saw, before anything else in it is replaced. Then every form of the tool's
+ * own secrets, found in the uncut text, is replaced once.
+ */
+function legacyCut(text: string, limit: number, end: string, scrubbed: readonly Range[] = [], seen?: string): string {
+  const sent = mergeRanges(scrubbed);
+  const edge = edgeFor(text, sent, limit);
+  if (!sent.length && seen === undefined && edge === text.length) return text;
+  const suffix = edge < text.length ? end : "";
+  const views = [replaceRanges(text, sent, undefined, edge) + suffix, ...(seen === undefined ? [] : [seen.slice(0, limit) + suffix])];
+  if (views.some(isSecretString)) return WHOLE_MARK;
+  return replaceRanges(text, mergeRanges([...ownRanges(text), ...sent]), undefined, edge) + suffix;
+}
+
+/**
+ * Replaces the tool's own secrets, and with each one any secret text that overlaps it, such as a JWT
+ * that carries the credential: hiding only the credential would leave the rest of that secret in view.
+ */
+function hideAround(text: string, own: readonly Range[], edge = text.length): string {
+  if (!own.length) return text.slice(0, edge);
+  const merged = mergeRanges([...own, ...secretTextRanges(text).all]);
+  let at = 0;
+  const around = merged.filter(([start, end]) => {
+    while (at < own.length && own[at]![1] <= start) at++;
+    return at < own.length && own[at]![0] < end;
+  });
+  return replaceMarked(text, around, own, edge);
 }
 
 const SECRET_KEY_PARTS = ["password", "secret", "token", "connectionstring", "credential", "sasuri", "sasurl"];
@@ -288,6 +413,7 @@ function isSecretKeyName(key: string, rule: NameRule = "text"): boolean {
 }
 
 function isSecretString(value: string): boolean {
+  if (value.includes(WHOLE_MARK)) return true;
   if (secretMode === "legacy") return SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(value)) || hasJwt(value);
   if (value.includes("-----BEGIN") || hasJwt(value)) return true;
   for (const [, assigned] of value.matchAll(SECRET_ASSIGNMENTS)) if (assigned !== "" && !isPlaceholder(assigned!)) return true;
@@ -318,17 +444,17 @@ export function hideSecrets<T>(value: T): T {
  * text hides its secrets by text patterns. No text is withheld.
  */
 export function hideRawText(text: string): string {
-  const own = redactRegistered(text);
-  if (secretMode !== "hidden") return own;
-  const body = own.replace(/^\uFEFF/, "");
-  const byField = (json: string): string => JSON.stringify(walk(JSON.parse(json), undefined));
+  if (secretMode === "legacy") return text;
+  if (secretMode === "shown") return redactRegistered(text);
+  const body = text.replace(/^\uFEFF/, "");
+  const byField = (json: string): string => redactRegistered(JSON.stringify(walk(JSON.parse(json), undefined)));
   try {
     return byField(body);
   } catch {
     try {
       return body.split(/\r?\n/).map((line) => (line.trim() ? byField(line) : line)).join("\n");
     } catch {
-      return hideSecretText(own);
+      return hideSecretText(text).text;
     }
   }
 }
@@ -337,11 +463,10 @@ export function hideRawText(text: string): string {
  * A vendor reason placed inside a message of the tool's own: its secrets are hidden in place, and
  * when a 0.1 pattern still matches, the whole reason is hidden, so the rest of the message stays.
  */
-export function hideVendorReason(text: string): string {
-  const own = redactRegistered(text);
-  if (secretMode === "shown") return own;
-  const hidden = hideSecretText(own);
-  return SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(hidden)) || hasJwt(hidden) ? HIDDEN_MARK : hidden;
+export function hideVendorReason(text: string, callers: readonly string[] = []): string {
+  if (secretMode === "shown") return replaceRanges(text, mergeRanges([...ownRanges(text), ...callerRanges(text, callers)]));
+  const hidden = hideSecretText(text, callers);
+  return [hidden.text, hidden.inOrder].some((view) => SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(view)) || hasJwt(view)) ? HIDDEN_MARK : hidden.text;
 }
 
 const AUTHORIZATION_HEADER = /\b((?:proxy-)?authorization[ \t]{0,8}[:=][ \t]{0,8})((?:bearer|basic|negotiate|ntlm|digest|token)[ \t]{1,8})?([^\s,;"'<>]+)/gi;
@@ -358,32 +483,65 @@ function secretTextName(name: string): boolean {
   return TEXT_SECRET_NAMES.has(name.toLowerCase()) || isSecretKeyName(name.replace(/^\$/, ""));
 }
 
+/** The value part of each match, unless it is a placeholder already. `head` is everything before the value. */
+function valueRanges(text: string, pattern: RegExp, part: (match: RegExpMatchArray) => { head: string; value: string } | undefined): Range[] {
+  return [...text.matchAll(pattern)].flatMap((match) => {
+    const found = part(match);
+    if (!found || found.value === "" || isPlaceholder(found.value)) return [];
+    const start = match.index! + found.head.length;
+    return [[start, start + found.value.length] as Range];
+  });
+}
+
+/** Each finds one kind of secret in text that is not JSON, in the order the rules run. */
+const SECRET_TEXT_RULES: readonly ((text: string) => Range[])[] = [
+  pemRanges,
+  (text) => [...text.matchAll(/\beyJ[\w-]+(\.[\w-]+\.[\w-]*)?/g)].flatMap((match) => (match[1] === undefined ? [] : [[match.index, match.index + match[0].length] as Range])),
+  (text) => valueRanges(text, AUTHORIZATION_HEADER, ([, head, scheme, value]) => ({ head: head! + (scheme ?? ""), value: value! })),
+  (text) => valueRanges(text, QUOTED_FIELD, ([, name, colon, value]) => (secretTextName(name!) ? { head: `"${name}"${colon}"`, value: value! } : undefined)),
+  (text) => valueRanges(text, XML_ATTRIBUTE, ([, name, quote, value]) => (secretTextName(name!) ? { head: `${name}=${quote}`, value: value! } : undefined)),
+  (text) => valueRanges(text, XML_ELEMENT, ([, name, value]) => (secretTextName(name!) ? { head: `<${name}>`, value: value! } : undefined)),
+  (text) => valueRanges(text, ASSIGNMENT, ([, name, separator, value]) => (secretTextName(name!) ? { head: name! + separator!, value: value! } : undefined)),
+];
+
+/**
+ * Where text that is not JSON holds secrets. `inOrder` is what the rules find one after another, each
+ * without what the earlier ones hid. `all` adds what each finds in the original, because hiding one
+ * part can keep a later rule from matching.
+ */
+function secretTextRanges(text: string, own: readonly Range[] = []): { inOrder: Range[]; all: Range[] } {
+  let left = mask(text, own);
+  const inOrder: Range[] = [];
+  for (const rule of SECRET_TEXT_RULES) {
+    const found = rule(left);
+    if (!found.length) continue;
+    for (const range of found) inOrder.push(range);
+    left = mask(left, found);
+  }
+  return { inOrder, all: [...inOrder, ...SECRET_TEXT_RULES.flatMap((rule) => rule(text))] };
+}
+
 /** Vendor text that is not JSON, such as an error page or a log: each secret is replaced by a mark, the rest is kept. */
-function hideSecretText(text: string): string {
-  const hide = (value: string): string => (isPlaceholder(value) ? value : HIDDEN_MARK);
-  return hidePemBlocks(text)
-    .replace(/\beyJ[\w-]+(\.[\w-]+\.[\w-]*)?/g, (match, rest: string | undefined) => (rest === undefined ? match : HIDDEN_MARK))
-    .replace(AUTHORIZATION_HEADER, (_match, head: string, scheme: string | undefined, value: string) => `${head}${scheme ?? ""}${hide(value)}`)
-    .replace(QUOTED_FIELD, (match, name: string, colon: string, value: string) => (secretTextName(name) ? `"${name}"${colon}"${hide(value)}"` : match))
-    .replace(XML_ATTRIBUTE, (match, name: string, quote: string, value: string) => (secretTextName(name) && value !== "" ? `${name}=${quote}${hide(value)}${quote}` : match))
-    .replace(XML_ELEMENT, (match, name: string, value: string) => (secretTextName(name) && value !== "" ? `<${name}>${hide(value)}</${name}>` : match))
-    .replace(ASSIGNMENT, (match, name: string, separator: string, value: string) => (secretTextName(name) ? `${name}${separator}${hide(value)}` : match));
+function hideSecretText(text: string, callers: readonly string[] = []): { text: string; inOrder: string } {
+  const own = ownRanges(text), found = secretTextRanges(text, own);
+  const replace = (ranges: readonly Range[]) =>
+    replaceMarked(text, mergeRanges([...own, ...ranges, ...callerRanges(text, callers), ...callerRanges(mask(text, [...own, ...ranges]), callers)]), own);
+  return { text: replace(found.all), inOrder: replace(found.inOrder) };
 }
 
 /** Key and certificate blocks: a BEGIN without an END hides the rest of the text. */
-function hidePemBlocks(text: string): string {
-  if (!text.includes("-----BEGIN ")) return text;
-  let out = "";
-  let last = 0;
+function pemRanges(text: string): Range[] {
+  const found: Range[] = [];
+  if (!text.includes("-----BEGIN ")) return found;
   PEM_BEGIN.lastIndex = 0;
   for (let match = PEM_BEGIN.exec(text); match !== null; match = PEM_BEGIN.exec(text)) {
     PEM_END.lastIndex = match.index + match[0].length;
     const end = PEM_END.exec(text);
-    out += text.slice(last, match.index) + HIDDEN_MARK;
-    if (!end) return out;
-    last = PEM_BEGIN.lastIndex = end.index + end[0].length;
+    if (!end) return [...found, [match.index, text.length]];
+    found.push([match.index, end.index + end[0].length]);
+    PEM_BEGIN.lastIndex = end.index + end[0].length;
   }
-  return out + text.slice(last);
+  return found;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -422,11 +580,13 @@ function walk(value: unknown, parentKey: string | undefined, secureParameter = f
   if (secretList && !isEmpty(value) && typeof value !== "object" && typeof value !== "boolean") return value === REDACTED || value === HIDDEN_MARK ? value : HIDDEN_MARK;
   if (typeof value === "string") {
     if (isSecretString(value)) return HIDDEN_MARK;
+    const own = ownRanges(value);
+    if (own.length && secretMode !== "legacy" && isSecretString(replaceRanges(value, own))) return HIDDEN_MARK;
     if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(value)) {
       const uri = URL.parse(value);
       if (uri?.username || uri?.password) return HIDDEN_MARK;
     }
-    return redactRegistered(value);
+    return secretMode === "legacy" ? replaceRanges(value, own) : hideAround(value, own);
   }
   if (Array.isArray(value)) return value.map((item) => walk(item, parentKey, secureParameter, secretList));
   if (value === null || typeof value !== "object") return value;
