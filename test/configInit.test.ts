@@ -174,11 +174,21 @@ describe("config list and init in a hosted run", () => {
 
   it("prints the 0.1 write labels", async () => {
     process.env.AZ_AXI_HOSTED = "1";
-    write({ plain: { auth: "az" }, off: { auth: "az", allowWrites: false }, on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] } });
+    write({ plain: { auth: "az" }, off: { auth: "az", allowWrites: false }, on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] }, open: { auth: "az", allowWrites: true } });
     const listed = await run(["list"]) as { profiles: { name: string; writes: string }[] };
     expect(Object.fromEntries(listed.profiles.map((row) => [row.name, row.writes])))
-      .toEqual({ plain: "disabled (default)", off: "disabled (default)", on: "ENABLED for 1 subscription" });
+      .toEqual({ plain: "disabled (default)", off: "disabled (default)", on: "ENABLED for 1 subscription", open: "ENABLED (Azure decides)" });
     expect(await run(["init", "--name", "fresh", "--auth", "az"])).toMatchObject({ writes: "disabled (default)" });
+  });
+
+  it("refuses a rerun that would drop the last write scope and keep allowWrites: true", async () => {
+    process.env.AZ_AXI_HOSTED = "1";
+    write({ on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] }, open: { auth: "az", allowWrites: true } });
+    const before = read();
+    await expect(run(["init", "--name", "on", "--auth", "az"])).rejects.toMatchObject({ code: "CONFIG_INVALID", message: "profile 'on': has an invalid write configuration" });
+    expect(read()).toEqual(before);
+    expect(await run(["init", "--name", "on", "--auth", "az", "--subscription", SUB_A])).toMatchObject({ writes: "ENABLED for 1 subscription" });
+    expect(await run(["init", "--name", "open", "--auth", "az"])).toMatchObject({ writes: "ENABLED (Azure decides)" });
   });
 
   it("refuses allowWrites: true with an empty subscriptions list, as 0.1 did", async () => {

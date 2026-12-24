@@ -247,10 +247,34 @@ describe("hosted by Artium", () => {
       .toEqual({ enabled: false, label: "disabled (invalid configuration)" });
   });
 
-  it("keeps refusing a hosted profile that allows writes without naming a write scope", () => {
+  const hostedWrites = (settings: Record<string, unknown>) =>
+    writeConfig({ version: 1, defaultProfile: "artium", profiles: { artium: { auth: "token", allowWrites: true, ...settings } } });
+
+  it("accepts a hosted profile that allows writes and sets no write scope", () => {
     process.env.AZ_AXI_HOSTED = "1";
-    const config = writeConfig({ version: 1, defaultProfile: "artium", profiles: { artium: { auth: "token", allowWrites: true } } });
-    expect(() => resolveProfile({ config })).toThrowError(expect.objectContaining({ code: "CONFIG_INVALID" }));
+    for (const settings of [{}, { managementGroup: "mg-demo" }]) {
+      const profile = resolveProfile({ config: hostedWrites(settings) });
+      expect(profile.writeSubscriptions).toBeUndefined();
+      expect(writeStatus(profile)).toEqual({ enabled: true, label: "ENABLED (Azure decides)" });
+    }
+  });
+
+  it("does not take a --subscription flag for a write scope, or let it replace one", () => {
+    process.env.AZ_AXI_HOSTED = "1";
+    const open = resolveProfile({ config: hostedWrites({}), subscriptions: [SUB_A] });
+    expect(open.subscriptions).toEqual([SUB_A]);
+    expect(writeStatus(open).label).toBe("ENABLED (Azure decides)");
+    expect(writeStatus(resolveProfile({ config: hostedWrites({ subscriptions: [SUB_B] }), subscriptions: [SUB_A] })).label).toBe("ENABLED for 1 subscription");
+    expect(() => resolveProfile({ config: hostedWrites({ subscriptions: [] }), subscriptions: [SUB_A] })).toThrowError(expect.objectContaining({ code: "CONFIG_INVALID" }));
+  });
+
+  it.each([
+    { subscriptions: [] }, { writeManagementGroups: [] }, { writeTenant: false }, { subscriptions: [], writeManagementGroups: [], writeTenant: false },
+    { subscriptions: null }, { writeManagementGroups: null }, { writeTenant: null }, { subscriptions: "x" }, { subscriptions: [null] }, { writeTenant: "true" },
+    { writeSubscriptions: [SUB_A] }, { Subscriptions: [SUB_A] },
+  ])("refuses a hosted profile that allows writes with %j instead of reading it as absent", (settings) => {
+    process.env.AZ_AXI_HOSTED = "1";
+    expect(() => resolveProfile({ config: hostedWrites(settings) })).toThrowError(expect.objectContaining({ code: "CONFIG_INVALID" }));
   });
 });
 

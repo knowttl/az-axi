@@ -36,8 +36,10 @@ const REFUSED: readonly [kind: string, spelled: string, sent: string][] = [
 
 describe("path spellings in a hosted run, offline only", () => {
   const http = useOfflineHttp();
+  const profile = (settings: Record<string, unknown>) =>
+    writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, defaultProfile: "p", profiles: { p: { auth: "token", allowWrites: true, ...settings } } }), { mode: 0o600 });
   beforeEach(() => {
-    writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, defaultProfile: "p", profiles: { p: { auth: "token", subscriptions: [SUB], allowWrites: true } } }), { mode: 0o600 });
+    profile({ subscriptions: [SUB] });
     vi.stubEnv("AZ_AXI_HOSTED", "1");
     http.fetchMock.mockImplementation(async () => json({}));
   });
@@ -60,13 +62,19 @@ describe("path spellings in a hosted run, offline only", () => {
   it.each([`${TARGET}//`, ...REFUSED.map(([, spelled]) => spelled).filter((spelled) => spelled.startsWith(TARGET) && !spelled.includes("?"))])(
     "tag update --resource-id %j: 0.1.18 sent it, now refused, the preview too", async (id) => {
       const tag = ["update", "--subscription", SUB, "--resource-id", id, "--operation", "merge", "--tags", "env=prod"];
-      for (const argv of [tag, [...tag, "--execute"]]) await expect(runCommand("tag", argv)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      for (const settings of [{ subscriptions: [SUB] }, {}]) {
+        profile(settings);
+        for (const argv of [tag, [...tag, "--execute"]]) await expect(runCommand("tag", argv)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      }
       expect(sentPaths()).toEqual([]);
     });
 
   it("a control character in a name of another named write: 0.1.18 sent it, now refused, the preview too", async () => {
     const alert = ["alert", "update", "--subscription", SUB, "--location", "westus", "--name", "a\tb", "--status", "dismiss"];
-    for (const argv of [alert, [...alert, "--execute"]]) await expect(runCommand("security", argv)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    for (const settings of [{ subscriptions: [SUB] }, {}]) {
+      profile(settings);
+      for (const argv of [alert, [...alert, "--execute"]]) await expect(runCommand("security", argv)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    }
     expect(http.requests().filter(({ method }) => method !== "GET")).toEqual([]);
   });
 

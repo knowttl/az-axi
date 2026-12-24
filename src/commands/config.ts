@@ -6,6 +6,7 @@ import {
   configPath,
   loadConfig,
   saveConfig,
+  writeScopeConfigured,
   writeStatus,
   hostedByArtium,
   type AuthMode,
@@ -123,6 +124,11 @@ function initProfile(args: ReturnType<typeof parseArgs>, explicit: string | unde
   const previous = Object.hasOwn(config.profiles, name) ? config.profiles[name] : undefined;
   for (const key of ["allowWrites", "writeManagementGroups", "writeTenant", "showSecrets"] as const) {
     if (previous?.[key] !== undefined) Object.assign(profile, { [key]: previous[key] });
+  }
+  // Dropping the last write scope would leave a hosted profile's kept allowWrites: true without a limit.
+  if (hostedByArtium() && previous && profile.allowWrites === true && !writeScopeConfigured({ ...profile, writeSubscriptions: profile.subscriptions }) &&
+      writeScopeConfigured({ ...previous, writeSubscriptions: previous.subscriptions })) {
+    throw new AxiError(`profile '${name}': has an invalid write configuration`, "CONFIG_INVALID", ["see README.md#writes"]);
   }
   config.profiles[name] = profile;
   const makeDefault = flagBool(args, "default") || !config.defaultProfile;
