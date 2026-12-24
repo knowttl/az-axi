@@ -117,7 +117,7 @@ SecretRefs may name additional variables explicitly.
 | `AZ_AXI_READ_ONLY` | `1` or `true` blocks every write, including `api` passthrough writes; `0`, `false` or unset is off (case-insensitive); any other value fails with `CONFIG_INVALID` |
 | `AZ_AXI_SHOW_SECRETS` | `1` or `true` shows secret values Azure returns for an environment profile, like `showSecrets` on a file profile. `0`, `false` or unset hides them, and any other value fails with `CONFIG_INVALID` |
 | `AZ_AXI_WRITE_LOG` | Named-write log path override |
-| `AZ_AXI_HOSTED` | Set to `1` by Artium on every run it hosts, so absent settings keep the 0.1 rules (see [Hosted by Artium](safety.md#hosted-by-artium)). `0`, `false` or unset is a normal run, and any other value fails with `CONFIG_INVALID` |
+| `AZ_AXI_HOSTED` | Set to `1` by Artium on every run it hosts, so absent settings keep the 0.1 rules, except for the write scope (see [Hosted by Artium](safety.md#hosted-by-artium)). `0`, `false` or unset is a normal run, and any other value fails with `CONFIG_INVALID` |
 | `NODE_EXTRA_CA_CERTS` | PEM root CA file for Node.js on networks with TLS-inspecting proxies |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix roots; defaults are `~/.config` and `~/.local/state`; ignored on Windows |
 | `APPDATA`, `LOCALAPPDATA` | Windows roots; fall back to `~/AppData/Roaming` and `~/AppData/Local` |

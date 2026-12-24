@@ -134,6 +134,16 @@ describe("built CLI hosted by Artium against 0.1.18, offline only", { timeout: 6
       expect(doctor.stdout).toContain("ENABLED (Azure decides)");
       expect(doctor.stdout).toContain("(any)");
       expect(doctor.status).toBe(0);
+      expect(run([], { any: { body: '{"value":[]}' } }, { settings: open }).stdout).toContain("writeSubscriptions: (any)");
+    });
+
+    it("does not report any subscription for a profile that names only management groups", () => {
+      const settings = { ...open, writeManagementGroups: ["mg-demo"] };
+      for (const argv of [["doctor"], []]) {
+        const shown = run(argv, { any: { body: '{"value":[]}' } }, { settings }).stdout;
+        expect(shown, argv.join()).toContain("ENABLED for 1 management group");
+        expect(shown, argv.join()).not.toContain("(any)");
+      }
     });
 
     it.each([
@@ -182,7 +192,15 @@ describe("built CLI hosted by Artium against 0.1.18, offline only", { timeout: 6
       expect(run([...path, "--no-truncate"], answers, { hosted: false }).stdout).toContain(id);
       expect(run([...path, "--help"]).stdout).not.toMatch(/no-truncate|are not truncated/);
     }
-    expect(run(["tag", "update", "--help"]).stdout).not.toContain("--management-group instead names");
+  });
+
+  it("says in the help of every named write what the profile must allow", () => {
+    const scope = "and, when the profile sets a write scope, a target inside it.";
+    for (const path of [["tag", "update"], ["security", "alert", "update"], ["sentinel", "incident", "update"], ["sentinel", "incident", "comment", "create"], ["network", "nsg", "rule", "create"]]) {
+      expect(run([...path, "--help"]).stdout, path.join(" ")).toContain(`Writes need allowWrites: true in the profile ${scope} Default: dry run`);
+      expect(run([...path, "--help"], {}, { hosted: false }).stdout, path.join(" ")).toContain(`Writes need a profile without allowWrites: false ${scope} Default: dry run`);
+    }
+    expect(run(["tag", "update", "--help"]).stdout).toContain("--management-group instead names one management group.");
   });
 
   it("sends a read with the path spelling 0.1 sent, and refuses a write with it", () => {

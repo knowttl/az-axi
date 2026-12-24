@@ -100,6 +100,9 @@ Find the file with `az-axi config path`.
 Changing these settings requires a profile edit outside az-axi.
 The scope lists `subscriptions`, `writeManagementGroups` and `writeTenant: false` are optional extra restrictions for named writes.
 A list that is absent restricts nothing, and a list that is present keeps its meaning, so an empty `writeManagementGroups` refuses every management group.
+Rerunning `config init` for a stored profile without `--subscription` removes its `subscriptions` list, the default read scope and a limit on named writes.
+The answer then shows the removed list as `droppedWriteScope`.
+`config init` keeps `allowWrites`, `writeManagementGroups` and `writeTenant`.
 Removing access in Azure RBAC is the recommended way to narrow what a profile can change.
 For direct requests to ARM, Graph and Log Analytics, see [REST passthrough writes](#rest-passthrough-writes).
 Named writes target ARM.
@@ -149,6 +152,7 @@ When `subscriptions`, `writeManagementGroups` and `writeTenant` are all absent, 
 As soon as one of the three is present, named writes need a scope the profile names, an absent one names nothing, and `allowWrites: true` with only empty lists or `writeTenant: false` fails with `CONFIG_INVALID`.
 `managementGroup`, `--subscription` and `--management-group` narrow what a run reads and never count as a write scope.
 `config init` refuses to drop the last write scope of a profile that keeps `allowWrites: true`.
+While writes are off it removes the list as elsewhere, and turning writes on later then leaves the scope to Azure.
 Graph and Log Analytics are only read, whatever `allowWrites` says, so every other request to them, `$batch` included, is refused with `READ_ONLY`, and ARM `api` writes are sent as before.
 For a profile with a write scope, `tag update --management-group` is refused until the profile names a management group in `writeManagementGroups`, and the subscription in the path of a named write must be spelled without percent-encoding.
 Without `allowWrites: true` it is refused too.

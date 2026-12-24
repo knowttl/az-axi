@@ -63,7 +63,7 @@ export interface ResolvedProfile extends Profile {
    * profile BEFORE any --subscription flag override, so a flag can never widen them.
    */
   writeSubscriptions?: string[];
-  /** Run by Artium: settings Artium leaves out keep the rules of az-axi 0.1. */
+  /** Run by Artium: settings Artium leaves out keep the rules of az-axi 0.1, except an absent write scope. */
   hosted?: true;
 }
 
@@ -218,7 +218,7 @@ function fromEntry(
   );
 }
 
-/** `$AZ_AXI_HOSTED`, which Artium sets on every run it hosts, keeps the 0.1 rules while a setting is absent. */
+/** `$AZ_AXI_HOSTED`, which Artium sets on every run it hosts, keeps the 0.1 rules while a setting is absent, except for the write scope. */
 export function hostedByArtium(): boolean {
   return booleanEnvironment("AZ_AXI_HOSTED", true) === true;
 }
@@ -323,6 +323,12 @@ export function profileAllowsWrites(settings: Pick<WriteSettings, "allowWrites" 
  */
 export function writeScopeConfigured(settings: Pick<WriteSettings, "writeSubscriptions" | "writeManagementGroups" | "writeTenant">): boolean {
   return settings.writeSubscriptions !== undefined || settings.writeManagementGroups !== undefined || settings.writeTenant !== undefined;
+}
+
+/** The subscriptions named writes may target, or `(any)` when no setting of the profile limits them. */
+export function writeSubscriptionsOf(settings: WriteSettings): string[] | "(any)" {
+  if (!profileAllowsWrites(settings)) return [];
+  return settings.writeSubscriptions ?? (settings.hosted && writeScopeConfigured(settings) ? [] : "(any)");
 }
 
 /**

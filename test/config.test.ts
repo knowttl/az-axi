@@ -235,10 +235,13 @@ describe("hosted by Artium", () => {
 
   it("marks environment and implicit profiles hosted too", () => {
     process.env.AZ_AXI_HOSTED = "1";
-    expect(resolveProfile({ config: join(dir, "missing.json") })).toMatchObject({ source: "implicit", hosted: true });
+    const implicit = resolveProfile({ config: join(dir, "missing.json") });
+    expect(implicit).toMatchObject({ source: "implicit", hosted: true });
     process.env.AZ_AXI_TENANT_ID = TENANT;
-    expect(resolveProfile({ config: join(dir, "missing.json") })).toMatchObject({ source: "env", hosted: true });
+    const environment = resolveProfile({ config: join(dir, "missing.json") });
+    expect(environment).toMatchObject({ source: "env", hosted: true });
     delete process.env.AZ_AXI_TENANT_ID;
+    for (const profile of [implicit, environment]) expect(writeStatus(profile)).toEqual({ enabled: false, label: "disabled (default)" });
   });
 
   it("labels a hosted profile with partial scopes as 0.1 did", () => {
@@ -271,6 +274,7 @@ describe("hosted by Artium", () => {
   it.each([
     { subscriptions: [] }, { writeManagementGroups: [] }, { writeTenant: false }, { subscriptions: [], writeManagementGroups: [], writeTenant: false },
     { subscriptions: null }, { writeManagementGroups: null }, { writeTenant: null }, { subscriptions: "x" }, { subscriptions: [null] }, { writeTenant: "true" },
+    { subscriptions: [SUB_A], writeTenant: null }, { subscriptions: [SUB_A], writeManagementGroups: null }, { subscriptions: null, writeManagementGroups: ["mg-demo"] },
     { writeSubscriptions: [SUB_A] }, { Subscriptions: [SUB_A] },
   ])("refuses a hosted profile that allows writes with %j instead of reading it as absent", (settings) => {
     process.env.AZ_AXI_HOSTED = "1";

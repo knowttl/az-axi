@@ -1,5 +1,6 @@
 import { AxiError } from "axi-sdk-js";
-import { defaultSecretMode, hostedByArtium } from "./config.js";
+import { defaultSecretMode } from "./config.js";
+import { HOSTED, hostedText, WRITES_NEED } from "./hostedHelp.js";
 import { finishRedaction, hideSecrets, redact, setSecretMode, withSecretsNotice } from "./redact.js";
 import type { RequestClass } from "./policy.js";
 import { GLOBAL_FLAG_SCHEMA, type FlagSchema } from "./args.js";
@@ -15,12 +16,8 @@ import { SECURITY_READS_HELP, securityReadLeafHelp } from "./securityHelp.js";
 import { STORAGE_HELP, storageLeafHelp } from "./storageHelp.js";
 import { KEYVAULT_HELP, keyvaultLeafHelp } from "./keyvaultHelp.js";
 
-// A hosted run prints the 0.1 help wherever the new text would not hold there. An invalid
-// AZ_AXI_HOSTED fails when the command starts, so help never decides on it.
-const HOSTED = (() => { try { return hostedByArtium(); } catch { return false; } })();
 // Errors before a profile is selected follow the same rules as the run.
 if (HOSTED) setSecretMode("legacy");
-const hostedText = (main: string, current: string): string => (HOSTED ? main : current);
 const hostedOnly = <T>(main: T[], current: T[]): T[] => (HOSTED ? main : current);
 
 /**
@@ -359,7 +356,7 @@ export const ALERT_UPDATE_HELP = [
   "Legacy alias: az-axi defender alerts update (same flags). One alert and one subscription only; no positional IDs or batches.",
   "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted.",
   "--location / -l and --name / -n are required; --resource-group / -g is optional (default subscription scope).",
-  "Writes require the existing profile permission and subscription allowlist. Default: dry run with current/desired status; --execute sends one bodyless ARM POST.",
+  `${WRITES_NEED} Default: dry run with current/desired status; --execute sends one bodyless ARM POST.`,
   "Already in the desired status: no-op. --if-match is forwarded if supplied, but this API does not document ETag/If-Match protection; it is not a concurrency guarantee.",
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log, LRO handling and approval hook apply.",
   "Examples: az-axi security alert update -s <id> -l westeurope -n example-alert --status dismiss",
@@ -372,7 +369,7 @@ export const SENTINEL_UPDATE_HELP = [
   "Incident selection mirrors incident show: --name / --incident-id takes the incident GUID or its number with workspace selectors, --ids takes the full incident ARM ID alone.",
   "At least one of --status, --severity, --owner or --classification is required. Closing (--status Closed) requires --classification; a concrete classification requires --classification-reason.",
   "--owner takes one identity: a GUID becomes objectId, text with @ becomes email, anything else becomes the assigned-to name.",
-  "Writes require the existing profile permission and subscription allowlist. Default: dry run with the field-level diff against the re-read incident; --execute sends one merged PUT (GET-merge-PUT, as az does).",
+  `${WRITES_NEED} Default: dry run with the field-level diff against the re-read incident; --execute sends one merged PUT (GET-merge-PUT, as az does).`,
   "Nothing to change: no-op. --if-match pins a reviewed ETag; without it execution uses the fresh re-read ETag (compare-and-swap).",
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log, LRO handling and approval hook apply.",
   "Examples: az-axi sentinel incident update -s <id> --name 3177 -g <group> --workspace-name <workspace> --status Closed --classification FalsePositive --classification-reason IncorrectAlertLogic --execute",
@@ -382,18 +379,18 @@ export const SENTINEL_COMMENT_HELP = [
   "az-axi sentinel incident comment create --subscription <id> (--incident-id <incident-id|number> | --ids <incident-ARM-id>) [--workspace-name <workspace> --resource-group <group> | --workspace <alias|guid>] --message <text>",
   "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted.",
   "--message is required. Each invocation generates a new comment GUID.",
-  "Writes require the existing profile permission and subscription allowlist. Default: dry run showing the new comment resource; --execute sends one PUT with {properties:{message}}.",
+  `${WRITES_NEED} Default: dry run showing the new comment resource; --execute sends one PUT with {properties:{message}}.`,
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log, LRO handling and approval hook apply.",
   "Examples: az-axi sentinel incident comment create -s <id> --incident-id <incident-id> -g <group> --workspace-name <workspace> --message Triaged --execute",
 ].join("\n");
 
 export const TAG_UPDATE_HELP = [
-  hostedText("az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]"),
-  hostedText("--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted.", "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted. --management-group instead names one management group."),
-  hostedText("--resource-id takes one exact ARM ID for a resource or resource group in that subscription. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.", "--resource-id takes one exact ARM ID: a resource or resource group in that subscription, or the management group itself or a scope under it. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused."),
+  "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]",
+  "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted. --management-group instead names one management group.",
+  "--resource-id takes one exact ARM ID: a resource or resource group in that subscription, or the management group itself or a scope under it. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.",
   "--operation merge adds the named tags or overwrites their values; --operation delete removes the named tags. replace is refused: it rewrites the whole tag set.",
   "--tags takes individual k=v arguments after one flag or repeated flags; values retain commas, spaces and additional equals signs. Names are case-insensitive and conflicting values for one name are refused. Delete matches by name; supplied values are ignored and sent as null. Merge values containing ***redacted*** and delete values equal to ***redacted*** are refused: re-supply the real value instead of pasting a redacted hint.",
-  hostedText("Writes require the existing profile permission and subscription allowlist. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).", "Writes require the existing profile permission and a write scope the profile names. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01)."),
+  `${WRITES_NEED} Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).`,
   "Nothing to change: no-op. Merge on untagged scope previews creation; delete on missing tags is a no-op.",
   "--if-match pins a reviewed ETag; without it execution uses the fresh re-read ETag when the service returns one. The Tags API documents no ETag guarantee.",
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log and approval hook apply.",
@@ -463,7 +460,7 @@ const HELP_TEXT = {
   az: AZ_HELP,
   group: ["az-axi group list", "az-axi group show --name <group> --subscription <id>", LEAF_HELP["group list"], LEAF_HELP["group show"]].join("\n"),
   resource: ["az-axi resource list", "az-axi resource show --ids <ARM-id>", LEAF_HELP["resource list"], LEAF_HELP["resource show"]].join("\n"),
-  tag: [hostedText("az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]"), LEAF_HELP["tag update"]].join("\n"),
+  tag: ["az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", LEAF_HELP["tag update"]].join("\n"),
   home: [
     "az-axi                                   # dashboard: profile, identity, subscriptions, alerts, score, exposure, writes",
     "az-axi home                              # same as above",
@@ -676,7 +673,7 @@ const LOCAL_LEAVES = new Set(["config init", "config list", "config path", "setu
 const EFFECT_NOTES: Readonly<Record<string, string>> = {
   api: hostedText("GET, HEAD and reviewed query POSTs read. Other methods write to ARM, and the service decides. Graph and Log Analytics writes are refused", "GET, HEAD, reviewed query POSTs and actions that only list a secret read. Other methods write to the selected --resource (arm, graph or logs) under the profile's read/write setting, and the service decides"),
   "network nsg rule create": "Destructive: a Deny rule can cut live traffic, needs --confirm",
-  "tag update": hostedText("Subscription or management-group scope the profile names", "Subscription or management-group scope, limited only by write lists the profile sets"),
+  "tag update": "Subscription or management-group scope, limited only by write lists the profile sets",
 };
 
 /** The effect of each `api` method. A POST reads only when the request policy reviews it as a query or a secret listing. */

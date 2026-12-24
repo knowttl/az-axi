@@ -60,7 +60,7 @@ describe("dashboard skeleton", () => {
       type: "user",
       subscriptions: 2,
       writes: "ENABLED (Azure decides)",
-      writeSubscriptions: [],
+      writeSubscriptions: "(any)",
       readOnly: { set: false, forced: false },
       writeLog: collapseHomeDirectory(resolveWriteLogPath()),
     });

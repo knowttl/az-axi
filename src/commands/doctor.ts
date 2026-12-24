@@ -3,7 +3,7 @@ import { SUBSCRIPTIONS_LIST } from "../lib/apiVersions.js";
 import { assertKnownFlags, flagString, parseArgs } from "../lib/args.js";
 import { identityOf, resolveCredential, runAz, type Identity } from "../lib/auth.js";
 import { requestAll } from "../lib/client.js";
-import { CREDENTIAL_RESOURCES, loadConfig, profileAllowsWrites, readOnlyForced, resolveProfile, resolveSecret, secretRefFor, writeScopeConfigured, writeStatus, type ResolvedProfile } from "../lib/config.js";
+import { CREDENTIAL_RESOURCES, loadConfig, profileAllowsWrites, readOnlyForced, resolveProfile, resolveSecret, secretRefFor, writeStatus, writeSubscriptionsOf, type ResolvedProfile } from "../lib/config.js";
 import { collapseHomeDirectory } from "../lib/paths.js";
 import { commandMeta } from "../lib/registry.js";
 import { packageInfo } from "../lib/version.js";
@@ -173,7 +173,7 @@ async function inspect(
       workspaces: Object.keys(profile.workspaces ?? {}).join(",") || "(none)",
       writes: writeStatus(profile).label,
       status,
-      writeSubscriptions: !profileAllowsWrites(profile) ? "(none)" : profile.hosted && writeScopeConfigured(profile) ? (profile.writeSubscriptions ?? []).join(",") : profile.writeSubscriptions?.join(",") ?? "(any)",
+      writeSubscriptions: !profileAllowsWrites(profile) ? "(none)" : [writeSubscriptionsOf(profile)].flat().join(","),
     },
     help,
   };
