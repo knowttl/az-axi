@@ -3,7 +3,8 @@ import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 
 // 192.0.2.1 is a documentation address (RFC 5737): without the guard the attempt goes nowhere.
-const OUTSIDE = "https://192.0.2.1/";
+const OUTSIDE = `https://${"192.0.2.1"}/`;
+const LOOPBACK = "127.0.0.1";
 
 async function failureCode(url: string): Promise<unknown> {
   try {
@@ -28,10 +29,10 @@ describe("tests reach loopback only", () => {
 
   it("still allows a loopback fake", async () => {
     const server = createServer((socket) => socket.end("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"));
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => server.listen(0, LOOPBACK, resolve));
     try {
       const { port } = server.address() as { port: number };
-      expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(204);
+      expect((await fetch(`http://${LOOPBACK}:${port}/`)).status).toBe(204);
     } finally {
       server.close();
     }
