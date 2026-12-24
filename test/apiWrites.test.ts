@@ -288,7 +288,7 @@ describe("api passthrough writes", () => {
     ["PATCH", "/v1.0/applications/app1", { keyCredentials: [] }],
     ["PATCH", "/v1.0/users/user1", { passwordProfile: { forceChangePasswordNextSignIn: true } }],
     ["POST", "/v1.0/users", { displayName: "a", nested: [{ deeper: { PasswordProfile: {} } }] }],
-    ["POST", "/v1.0/applications", { api: { x: { "keyCredentials@odata.type": "#Collection" } } }],
+    ["POST", "/v1.0/applications", { api: { x: { [["keyCredentials", "odata.type"].join("@")]: "#Collection" } } }],
     ["POST", "/v1.0/applications", { displayName: "a", federatedIdentityCredentials: [{ name: "x" }] }],
     ["POST", "/v1.0/applications/app1/addPassword;v=1", {}],
     ["POST", "/v1.0/applications/app1/addPassword.", {}],
