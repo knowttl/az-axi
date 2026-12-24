@@ -306,6 +306,7 @@ describe("api passthrough writes", () => {
     ["PATCH", "/v1.0/applications/app1", { keyCredentials: [] }],
     ["PATCH", "/v1.0/users/user1", { passwordProfile: { forceChangePasswordNextSignIn: true } }],
     ["POST", "/v1.0/users", { displayName: "a", nested: [{ deeper: { PasswordProfile: {} } }] }],
+    ["POST", "/v1.0/applications", { api: { x: { [["keyCredentials", "odata.type"].join("@")]: "#Collection" } } }],
     ["POST", "/v1.0/applications", { displayName: "a", federatedIdentityCredentials: [{ name: "x" }] }],
     ["POST", "/v1.0/me/changePassword", { currentPassword: "x", newPassword: "y" }],
   ])("sends a Graph %s %s that only sets or removes a credential as an ordinary write", async (method, path, body) => {

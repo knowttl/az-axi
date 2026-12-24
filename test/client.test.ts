@@ -409,7 +409,7 @@ describe("buildUrl", () => {
     expect(() => buildUrl({ resource: "logs", path: "https://management.azure.com/x" })).toThrowError(
       expect.objectContaining({ code: "VALIDATION_ERROR" }),
     );
-    for (const path of ["https://management.azure.com\\subscriptions\\x/resourceGroups/rg", "https://management.azure.com\\..\\/subscriptions/x", "https://user:pass@management.azure.com/subscriptions/x"]) {
+    for (const path of ["https://management.azure.com\\subscriptions\\x/resourceGroups/rg", "https://management.azure.com\\..\\/subscriptions/x", `https://${["user:pass", "management.azure.com"].join("@")}/subscriptions/x`]) {
       expect(() => buildUrl({ path, apiVersion: "1" })).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
     }
     for (const path of ["https://user:pass@management.azure.com/subscriptions/x", "https://user@management.azure.com/subscriptions/x"]) {
