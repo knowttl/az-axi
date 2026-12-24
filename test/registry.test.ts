@@ -119,7 +119,7 @@ describe("exact leaf contracts", () => {
       defender: "abf0481253893cc00df76b0b5cc375f98a76a4b91c109538f23de13dd19d0332",
       exposure: "3c34ade43fa8d6c15499e009490c9c2387d1db7b2d54840a831a960c21e682b1",
       logs: "8f481e58e179d51774555818fb60d88f048815fb6637e24f99278ef054e8452e",
-      api: "7e0dd2a1047b99d8b18a9e10348745f8c285acf683c60b52075c42b2e9252949",
+      api: "0075b2c608eb97b2fad604e818ff7f3fab6b8473b6c57604f9f359ad7de81f23",
       op: "5d038ba3c945dab73d8b9a9b75deffcad095974054b8d1f6650c4e1041886629",
     };
     expect(Object.fromEntries(Object.entries(COMMAND_HELP)

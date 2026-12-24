@@ -1,12 +1,12 @@
 {
   "tokenizer": "o200k_base",
   "skill": {
-    "frontmatter": 64,
-    "body": 5694,
-    "total": 5757
+    "frontmatter": 74,
+    "body": 5881,
+    "total": 5954
   },
   "help": {
-    "topLevel": 1493,
+    "topLevel": 1537,
     "auth": 51,
     "home": 244,
     "setup": 182,
@@ -17,7 +17,7 @@
     "monitor": 2347,
     "group": 191,
     "resource": 340,
-    "tag": 437,
+    "tag": 472,
     "rg": 239,
     "rbac": 208,
     "activity": 172,
@@ -26,7 +26,7 @@
     "sentinel": 2909,
     "exposure": 457,
     "logs": 343,
-    "api": 506,
+    "api": 576,
     "op": 98,
     "az": 308,
     "storage": 495,
@@ -41,5 +41,5 @@
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 19989
+  "helpTotal": 20138
 }

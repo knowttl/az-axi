@@ -146,7 +146,7 @@ globalThis.fetch = async (url, init = {}) => {
     ...(process.env.AZ_AXI_TEST_CAPTURE_URL === "1" ? { url: String(url) } : {}),
     ...(body !== undefined ? { body } : {}) }) + "\n");
   if (scenario === "forbidden" || (scenario === "forbidden-write" && method !== "GET")) {
-    return json({ error: { code: "Authorization_RequestDenied", message: "Insufficient privileges to complete the operation." } }, 403);
+    return json({ error: { code: "Authorization_RequestDenied", message: process.env.AZ_AXI_TEST_REFUSAL ?? "Insufficient privileges to complete the operation." } }, 403);
   }
   if (scenario === "deployment-created" && method === "PUT") {
     const path = new URL(url as string).pathname;
@@ -165,6 +165,7 @@ globalThis.fetch = async (url, init = {}) => {
     return json({ status: scenario === "failure" ? "Failed" : "Succeeded", error: { code: "SyntheticFailure", message: "test failure" } });
   }
   if (method === "GET") {
+    if (process.env.AZ_AXI_TEST_GET_BODY !== undefined) return json(JSON.parse(process.env.AZ_AXI_TEST_GET_BODY));
     if (new URL(url as string).pathname.includes("/networkSecurityGroups/")) return nsgGet(new URL(url as string).pathname);
     if (scenario === "gone") return json({ error: { code: "ResourceNotFound", message: "gone" } }, 404);
     if (new URL(url as string).pathname.endsWith("/tags/default")) return tagsGet();

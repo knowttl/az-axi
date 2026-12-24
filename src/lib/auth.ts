@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveSecret, secretRefFor, type CredentialResource, type ResolvedProfile } from "./config.js";
-import { registerSecret } from "./redact.js";
+import { cutBeforeMark, hideReasonBeforeCut, registerSecret } from "./redact.js";
 
 export type { Resource } from "./config.js";
 
@@ -145,6 +145,7 @@ function azError(message: string, profile: ResolvedProfile, resource: Credential
   const conditionalAccess =
     !notInstalled && /AADSTS50076|AADSTS50079|AADSTS53003|claims/i.test(message);
   const notLoggedIn = !notInstalled && !conditionalAccess && /az login|not logged in/i.test(message);
+  const reason = hideReasonBeforeCut(message);
   const tenantArg = profile.tenant ? ` --tenant ${profile.tenant}` : "";
   return new AxiError(
     notInstalled
@@ -161,7 +162,7 @@ function azError(message: string, profile: ResolvedProfile, resource: Credential
         : conditionalAccess
           ? [`Run \`az logout\` then \`az login${tenantArg}\` to satisfy Conditional Access`]
           : [`Run \`az login${tenantArg}\``]),
-      ...(notInstalled || conditionalAccess || notLoggedIn ? [] : [`az said: ${message.slice(0, 300)}`]),
+      ...(notInstalled || conditionalAccess || notLoggedIn ? [] : [`az said: ${reason.slice(0, cutBeforeMark(reason, 300))}`]),
       'Or switch the profile to "auth": "token" and supply a pre-acquired token',
       "Run `az-axi doctor` to re-check authentication",
     ],

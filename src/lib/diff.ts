@@ -1,5 +1,5 @@
 /** Field-level diff for dry runs (PLAN.md Section 6.13.3). Pure module: no I/O. */
-import { redact } from "./redact.js";
+import { hideSecrets } from "./redact.js";
 
 export const MAX_CHANGES = 20;
 
@@ -96,12 +96,12 @@ function removedLeaves(value: unknown, shownValue: unknown, base: string, out: F
 
 /**
  * Compares a PUT or PATCH body against current resource state.
- * Inputs are never mutated; displayed values are redacted.
+ * Inputs are never mutated; displayed values are redacted whatever showSecrets says.
  */
 export function diffResource(current: unknown, body: unknown, method: "PUT" | "PATCH"): ResourceDiff {
   const all: FieldChange[] = [];
-  const shownCurrent = redact(current);
-  changedPaths(current, body, shownCurrent, redact(body), "", all);
+  const shownCurrent = hideSecrets(current);
+  changedPaths(current, body, shownCurrent, hideSecrets(body), "", all);
   if (method === "PUT") removedPaths(current, body, shownCurrent, "", all);
   else if (isRecord(current) && isRecord(body) && Object.hasOwn(body, "tags")) {
     removedPaths(current.tags, body.tags, (shownCurrent as Record<string, unknown>).tags, "tags", all);

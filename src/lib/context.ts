@@ -1,15 +1,19 @@
 import { AxiError } from "axi-sdk-js";
-import { resolveProfile, type ResolvedProfile } from "./config.js";
+import { resolveProfile, secretModeOf, type ResolvedProfile } from "./config.js";
+import { setSecretMode } from "./redact.js";
 import { flagList, flagString, type ParsedArgs } from "./args.js";
 
+/** The command's profile. Its showSecrets, and whether it is hosted, decide the output redaction of this run. */
 export function profileFromArgs(args: ParsedArgs): ResolvedProfile {
-  return resolveProfile({
+  const profile = resolveProfile({
     profile: flagString(args, "profile"),
     tenant: flagString(args, "tenant"),
     subscriptions: flagList(args, "subscription"),
     managementGroup: flagString(args, "management-group"),
     config: flagString(args, "config"),
   });
+  setSecretMode(secretModeOf(profile));
+  return profile;
 }
 
 export interface GraphScope {

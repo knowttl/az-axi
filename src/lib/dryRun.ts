@@ -2,10 +2,10 @@ import { AxiError } from "axi-sdk-js";
 import { sendRequest } from "./client.js";
 import type { ResolvedProfile, Resource } from "./config.js";
 import { diffResource } from "./diff.js";
-import { truncate } from "./format.js";
+import { cutHidden } from "./format.js";
 import { subscriptionOfPath } from "./gates.js";
 import type { RequestClass } from "./policy.js";
-import { redact } from "./redact.js";
+import { hideSecrets, printedLength } from "./redact.js";
 import { shortenResourceId } from "./scope.js";
 
 const BODY_TRUNCATE = 4000;
@@ -38,11 +38,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Redacted body, truncated to a string unless --full. Omitted when absent. */
 function shownBody(body: unknown, full: boolean): { body?: unknown } {
   if (body === undefined) return {};
-  const redacted = redact(body);
+  const redacted = hideSecrets(body);
   if (full) return { body: redacted };
   const text = JSON.stringify(redacted);
-  if (text.length <= BODY_TRUNCATE) return { body: redacted };
-  return { body: truncate(text, BODY_TRUNCATE).text };
+  if (printedLength(text) <= BODY_TRUNCATE) return { body: redacted };
+  return { body: cutHidden(text, BODY_TRUNCATE).text };
 }
 
 interface Probed {

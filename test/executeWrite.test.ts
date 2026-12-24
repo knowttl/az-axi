@@ -58,7 +58,7 @@ describe("shared write execution", () => {
     expect(journal()).toEqual([{
       time: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       profile: "writer", identity: "token (identity unavailable)", class: "write", method: "PATCH",
-      url: RESOURCE_GROUP_URL, requestId: "req-write", correlationId: "corr-write", httpStatus: status, outcome: "success",
+      url: RESOURCE_GROUP_URL, requestId: "req-write", correlationId: "corr-write", httpStatus: status, outcome: "success", sent: true,
     }]);
   });
 
@@ -136,16 +136,25 @@ describe("shared write execution", () => {
     expect(requests()).toEqual([{ method: "GET", url: TARGET_URL }, { method: "PATCH", url: TARGET_URL, body: { password: "after" } }]);
   });
 
-  it.each(["PATCH", "POST"])("does not send or log %s after a failed state read", async (method) => {
+  it.each(["PATCH", "POST"])("does not send %s after a failed state read, and reports and journals it as not sent", async (method) => {
     const path = method === "POST" ? `${ARM}${TARGET}/validate?api-version=1` : TARGET_URL;
     fetchMock.mockResolvedValueOnce(response({}, 403));
-    await expect(execute({ method, path })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(execute({ method, path })).rejects.toMatchObject({ code: "FORBIDDEN", output: { result: "write not sent", status: 0 } });
     fetchMock.mockResolvedValueOnce(response({}, 401));
-    await expect(execute({ method, path })).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+    await expect(execute({ method, path })).rejects.toMatchObject({ code: "AUTH_REQUIRED", output: { result: "write not sent" } });
     fetchMock.mockRejectedValueOnce(new Error("connection refused"));
-    await expect(execute({ method, path })).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    await expect(execute({ method, path })).rejects.toMatchObject({ code: "NETWORK_ERROR", output: { result: "write not sent" } });
     expect(requests()).toEqual(Array.from({ length: 3 }, () => ({ method: "GET", url: TARGET_URL })));
-    expect(existsSync(http.journalPath)).toBe(false);
+    expect(journal()).toEqual(["FORBIDDEN", "AUTH_REQUIRED", "NETWORK_ERROR"].map((outcome) =>
+      expect.objectContaining({ method, outcome, httpStatus: 0, sent: false })));
+  });
+
+  it("reports and journals a write the client refuses before the network as not sent", async () => {
+    fetchMock.mockResolvedValueOnce(current());
+    await expect(execute({ path: `${ARM}/subscriptions/00000000-0000-0000-0000-000000000099/resourceGroups/rg?api-version=1` }))
+      .rejects.toMatchObject({ output: { result: "write not sent", status: 0 } });
+    expect(requests().map(({ method }) => method)).toEqual(["GET"]);
+    expect(journal()).toEqual([expect.objectContaining({ method: "PATCH", httpStatus: 0, sent: false })]);
   });
 
   it.each([
@@ -173,8 +182,8 @@ describe("shared write execution", () => {
   it("logs a connection failure without a response", async () => {
     fetchMock.mockResolvedValueOnce(current())
       .mockRejectedValueOnce(Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" }));
-    await expect(execute()).rejects.toMatchObject({ code: "NETWORK_ERROR", output: { status: 0 } });
-    expect(journal()).toEqual([expect.objectContaining({ httpStatus: 0, outcome: "NETWORK_ERROR" })]);
+    await expect(execute()).rejects.toMatchObject({ code: "NETWORK_ERROR", output: { result: "failed", status: 0 } });
+    expect(journal()).toEqual([expect.objectContaining({ httpStatus: 0, outcome: "NETWORK_ERROR", sent: true })]);
     expect(requests().map(({ method }) => method)).toEqual(["GET", "PATCH"]);
   });
 

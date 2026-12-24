@@ -12,8 +12,9 @@ This project does not promise fixes for older versions or a response deadline.
 
 ## Security boundaries and testing
 
-az-axi's named commands are read-only by default and support explicitly gated writes.
-The raw `api` passthrough sends ARM writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+az-axi reads and writes with the identity's own Azure access, and a profile with `allowWrites: false` or `AZ_AXI_READ_ONLY=1` refuses every write.
+Named writes preview first, and the raw `api` passthrough sends writes directly under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+Secret values Azure returns stay hidden unless the profile sets `showSecrets: true`, and az-axi's own credential is never shown.
 See the reference for [named-write safeguards](docs/safety.md#writes), [authentication](docs/configuration.md#authentication) and [metadata security boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
 Redaction recognizes defined secret patterns; it is not a guarantee that arbitrary output is safe to share.
 Inspect and sanitize diagnostics before disclosure.

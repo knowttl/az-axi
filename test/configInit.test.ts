@@ -9,7 +9,7 @@ const WS = "00000000-0000-0000-0000-000000000010";
 
 let dir: string;
 let path: string;
-const ENV_KEYS = ["AZ_AXI_CONFIG", "AZ_AXI_READ_ONLY"];
+const ENV_KEYS = ["AZ_AXI_CONFIG", "AZ_AXI_READ_ONLY", "AZ_AXI_HOSTED"];
 let saved: Record<string, string | undefined>;
 
 const read = () => JSON.parse(readFileSync(path, "utf8")) as { defaultProfile?: string; profiles: Record<string, Record<string, unknown>> };
@@ -19,6 +19,7 @@ beforeEach(() => {
   path = join(dir, "config.json");
   saved = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   delete process.env.AZ_AXI_READ_ONLY;
+  delete process.env.AZ_AXI_HOSTED;
   process.env.AZ_AXI_CONFIG = path;
 });
 
@@ -31,13 +32,13 @@ afterEach(() => {
 });
 
 describe("config init", () => {
-  it("creates the config with a read-only az profile and makes the first profile the default", async () => {
+  it("creates the config with an az profile without a write setting and makes the first profile the default", async () => {
     const result = await run(["init", "--name", "work", "--auth", "az", "--tenant", "contoso.example.com"]);
     expect(read()).toEqual({
       defaultProfile: "work",
       version: 1, profiles: { work: { auth: "az", tenantId: "contoso.example.com" } },
     });
-    expect(result).toMatchObject({ profile: "work", auth: "az", default: true, writes: "disabled (default)" });
+    expect(result).toMatchObject({ profile: "work", auth: "az", default: true, writes: "ENABLED (Azure decides)" });
   });
 
   it("stores scope, workspaces and token env names", async () => {
@@ -63,18 +64,21 @@ describe("config init", () => {
     expect(read().defaultProfile).toBe("two");
   });
 
-  it("has no way to set allowWrites", async () => {
+  it("has no way to set allowWrites or showSecrets, and writes neither", async () => {
     await expect(run(["init", "--name", "x", "--allow-writes"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
     await expect(run(["init", "--name", "x", "--allowWrites", "true"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
+    await expect(run(["init", "--name", "x", "--show-secrets"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
     await run(["init", "--name", "x", "--subscription", SUB_A]);
     expect(read().profiles.x).not.toHaveProperty("allowWrites");
+    expect(read().profiles.x).not.toHaveProperty("showSecrets");
   });
 
-  it("drops a hand-set allowWrites when it rewrites a profile, leaving it read-only", async () => {
-    writeFileSync(path, JSON.stringify({ version: 1, profiles: { work: { auth: "az", subscriptions: [SUB_A], allowWrites: true } } }));
+  it("keeps the hand-set write and secret settings when it rewrites a profile", async () => {
+    const settings = { allowWrites: false, writeManagementGroups: ["mg-demo"], writeTenant: false, showSecrets: true };
+    writeFileSync(path, JSON.stringify({ version: 1, profiles: { work: { auth: "az", subscriptions: [SUB_A], ...settings } } }));
     const result = await run(["init", "--name", "work", "--subscription", SUB_A]);
-    expect(read().profiles.work).toEqual({ auth: "az", subscriptions: [SUB_A] });
-    expect(result.writes).toBe("disabled (default)");
+    expect(read().profiles.work).toEqual({ auth: "az", subscriptions: [SUB_A], ...settings });
+    expect(result.writes).toBe("disabled (allowWrites: false)");
   });
 
   it("keeps other profiles untouched", async () => {
@@ -119,7 +123,7 @@ describe("config list and path", () => {
         version: 1, profiles: {
           work: { auth: "az", tenantId: "contoso.example.com", managementGroup: "contoso-root", description: "Daily analyst profile" },
           sandbox: { auth: "az", subscriptions: [SUB_A], allowWrites: true },
-          ci: { auth: "token", subscriptions: [SUB_A, "00000000-0000-0000-0000-000000000021"] },
+          ci: { auth: "token", subscriptions: [SUB_A, "00000000-0000-0000-0000-000000000021"], allowWrites: false },
         },
       }),
     );
@@ -127,9 +131,9 @@ describe("config list and path", () => {
     expect(result.defaultProfile).toBe("work");
     expect(result.count).toBe("3 profiles");
     expect(result.profiles).toEqual([
-      { name: "work", auth: "az", tenant: "contoso.example.com", scope: "mg:contoso-root", writes: "disabled (default)", description: "Daily analyst profile" },
-      { name: "sandbox", auth: "az", tenant: "", scope: "1 subscriptions", writes: "ENABLED for 1 subscription", description: "" },
-      { name: "ci", auth: "token", tenant: "", scope: "2 subscriptions", writes: "disabled (default)", description: "" },
+      { name: "work", auth: "az", tenant: "contoso.example.com", scope: "mg:contoso-root", writes: "ENABLED (Azure decides)", description: "Daily analyst profile" },
+      { name: "sandbox", auth: "az", tenant: "", scope: "1 subscriptions", writes: "ENABLED, named writes limited to 1 subscription", description: "" },
+      { name: "ci", auth: "token", tenant: "", scope: "2 subscriptions", writes: "disabled (allowWrites: false)", description: "" },
     ]);
 
     process.env.AZ_AXI_READ_ONLY = "1";
@@ -162,5 +166,26 @@ describe("config list and path", () => {
     await expect(run(["remove"])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(run(["list", "extra"])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(run(["list", "--name", "x"])).rejects.toMatchObject({ code: "UNKNOWN_FLAG" });
+  });
+});
+
+describe("config list and init in a hosted run", () => {
+  const write = (profiles: Record<string, unknown>) => writeFileSync(path, JSON.stringify({ version: 1, profiles }), { mode: 0o600 });
+
+  it("prints the 0.1 write labels", async () => {
+    process.env.AZ_AXI_HOSTED = "1";
+    write({ plain: { auth: "az" }, off: { auth: "az", allowWrites: false }, on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] } });
+    const listed = await run(["list"]) as { profiles: { name: string; writes: string }[] };
+    expect(Object.fromEntries(listed.profiles.map((row) => [row.name, row.writes])))
+      .toEqual({ plain: "disabled (default)", off: "disabled (default)", on: "ENABLED for 1 subscription" });
+    expect(await run(["init", "--name", "fresh", "--auth", "az"])).toMatchObject({ writes: "disabled (default)" });
+  });
+
+  it("refuses allowWrites: true with an empty subscriptions list, as 0.1 did", async () => {
+    process.env.AZ_AXI_HOSTED = "1";
+    write({ on: { auth: "az", allowWrites: true, subscriptions: [] } });
+    await expect(run(["list"])).rejects.toMatchObject({ code: "CONFIG_INVALID", message: "profile 'on': has an invalid write configuration" });
+    delete process.env.AZ_AXI_HOSTED;
+    expect(await run(["list"])).toMatchObject({ profiles: [{ name: "on", writes: "ENABLED, named writes limited to 0 subscriptions" }] });
   });
 });

@@ -17,7 +17,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-tag-update-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] },
+    reader: { auth: "token", allowWrites: false, subscriptions: [SUB] },
     writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
     groupWriter: { auth: "token", allowWrites: true, writeManagementGroups: ["mg-demo"] },
   } }));
@@ -35,6 +35,7 @@ function cli(extra: string[] = [], options: {
   tagsEnv?: string;
   tagsFresh?: string;
   tagsMissing?: boolean;
+  refusal?: string;
 } = {}) {
   const argv = ["tag", "update", "--profile", options.profile ?? "writer"];
   if (options.subscription !== null) argv.push("-s", options.subscription ?? SUB);
@@ -60,6 +61,7 @@ function cli(extra: string[] = [], options: {
       AZ_AXI_TEST_TAGS: options.tagsEnv ?? '{"env":"dev"}',
       ...(options.tagsFresh === undefined ? {} : { AZ_AXI_TEST_TAGS_FRESH: options.tagsFresh }),
       ...(options.tagsMissing ? { AZ_AXI_TEST_TAGS_MISSING: "1" } : {}),
+      ...(options.refusal === undefined ? {} : { AZ_AXI_TEST_REFUSAL: options.refusal }),
       AZ_AXI_TEST_CAPTURE_URL: "1",
       AZ_AXI_TEST_CAPTURE_BODY: "1",
       AZ_AXI_TEST_REQUESTS: join(dir, "requests.jsonl") },
@@ -87,18 +89,48 @@ describe("built tag update, offline only", () => {
       url: `https://management.azure.com${MG_ID}/providers/Microsoft.Resources/tags/default?api-version=2021-04-01` });
   });
 
+  it("hides a secret in a preview without the secretsHidden line, because the setting would not show it there", () => {
+    const preview = cli([], { tags: ["conn=rotated"], tagsEnv: '{"env":"dev","conn":"AccountKey=vendor-secret"}' });
+    expect(preview.status, preview.stdout + preview.stderr).toBe(0);
+    expect(preview.stdout).toContain("dryRun: true");
+    expect(preview.stdout).toContain("***redacted***");
+    expect(preview.stdout).not.toContain("vendor-secret");
+    expect(preview.stdout).not.toContain("secretsHidden");
+  });
+
   it("passes Azure's 403 on for a management-group tag update", () => {
     const result = mg(["--execute"], "groupWriter", "forbidden-write");
     expect(result.status).not.toBe(0);
-    expect(result.stdout).toContain("access denied");
+    expect(result.stdout).toContain("write refused by management.azure.com (HTTP 403), nothing was changed: Insufficient privileges");
+    expect(result.stdout).toContain("result: failed");
     expect(records("requests.jsonl").map((call) => call.method)).toContain("PATCH");
   });
 
-  it.each(["writer", "reader"])("refuses a management-group tag update on profile %s before transport", (profile) => {
-    const result = mg(["--execute"], profile);
+  it("leaves no part of the caller's own secret where Azure's reason is cut", () => {
+    const result = cli(["--execute"], { tags: ["password=Caller-Secret-Value"], scenario: "forbidden-write", refusal: `${"x".repeat(388)} Caller-Secret-Value refused` });
+    expect(result.stdout).toContain("write refused by management.azure.com (HTTP 403)");
+    expect(result.stdout).not.toContain("Caller");
+  });
+
+  it("sends a management-group tag update on a profile that names no management groups, so Azure decides", () => {
+    const result = mg(["--execute"], "writer");
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(records("requests.jsonl").at(-1)).toMatchObject({ method: "PATCH",
+      url: `https://management.azure.com${MG_ID}/providers/Microsoft.Resources/tags/default?api-version=2021-04-01` });
+  });
+
+  it("refuses a management-group tag update on a profile with allowWrites: false before transport", () => {
+    const result = mg(["--execute"], "reader");
     expect(result.status).toBe(2);
-    expect(result.stdout).toMatch(/code: (SUBSCRIPTION_NOT_WRITABLE|WRITES_DISABLED)/);
+    expect(result.stdout).toContain("code: WRITES_DISABLED");
     expect(records("requests.jsonl")).toEqual([]);
+  });
+
+  it("sends a subscription tag update on a profile with no write setting", () => {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: { plain: { auth: "token" } } }));
+    const result = cli(["--execute"], { profile: "plain" });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(records("requests.jsonl").at(-1)).toMatchObject({ method: "PATCH" });
   });
 
   it("refuses a management-group resource ID that names another management group", () => {

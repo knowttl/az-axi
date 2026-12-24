@@ -13,7 +13,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-alert-update-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] },
+    reader: { auth: "token", allowWrites: false, subscriptions: [SUB] },
     writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
   } }));
 });
@@ -121,8 +121,9 @@ describe("built Defender alert update, offline only", () => {
     const result = cli(["--execute"], { scenario: "gone" });
     expect(result.status).toBe(2);
     expect(result.stdout).toContain("NOT_FOUND");
+    expect(result.stdout).toContain("result: write not sent");
     expect(records("requests.jsonl")).toHaveLength(1);
-    expect(records("writes.log")).toEqual([]);
+    expect(records("writes.log")).toEqual([expect.objectContaining({ outcome: "NOT_FOUND", httpStatus: 0, sent: false })]);
   });
 
   it.each([

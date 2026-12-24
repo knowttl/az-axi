@@ -22,7 +22,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-sentinel-update-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] },
+    reader: { auth: "token", allowWrites: false, subscriptions: [SUB] },
     writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
     alias: { auth: "token", allowWrites: true, subscriptions: [SUB], workspaces: { sentinel: WORKSPACE_ID } },
     writer2: { auth: "token", allowWrites: true, subscriptions: [SUB, OTHER] },
@@ -273,8 +273,9 @@ describe("built Sentinel incident update, offline only", () => {
     const result = cli(["--execute"], { scenario: "gone" });
     expect(result.status).toBe(2);
     expect(result.stdout).toContain("NOT_FOUND");
+    expect(result.stdout).toContain("result: write not sent");
     expect(records("requests.jsonl")).toHaveLength(1);
-    expect(records("writes.log")).toEqual([]);
+    expect(records("writes.log")).toEqual([expect.objectContaining({ outcome: "NOT_FOUND", httpStatus: 0, sent: false })]);
   });
 
   it.each(["async", "no-wait", "precondition", "failure"])("uses shared %s execution and audit handling", (scenario) => {

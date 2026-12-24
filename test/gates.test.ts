@@ -1,7 +1,7 @@
 // Gate order (PLAN.md Section 6.13.2). The dry-run and execute flows that run
 // after the gates pass are covered in test/dryRun.test.ts.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { enforceGates, subscriptionOfPath, targetResourceName } from "../src/lib/gates.js";
+import { assertCredentialAllowed, assertPassthroughWriteAllowed, enforceGates, subscriptionOfPath, targetResourceName } from "../src/lib/gates.js";
 import type { ResolvedProfile } from "../src/lib/config.js";
 import type { Resource } from "../src/lib/config.js";
 
@@ -13,7 +13,7 @@ const STORAGE = `${RG}/providers/Microsoft.Storage/storageAccounts/stdemo`;
 const VM = `${RG}/providers/Microsoft.Compute/virtualMachines/vm1`;
 
 function profile(overrides: Partial<ResolvedProfile> = {}): ResolvedProfile {
-  return { name: "test", source: "implicit", auth: "token", writeSubscriptions: [], ...overrides };
+  return { name: "test", source: "implicit", auth: "token", ...overrides };
 }
 
 function writer(overrides: Partial<ResolvedProfile> = {}): ResolvedProfile {
@@ -62,7 +62,13 @@ describe("gate 1: AZ_AXI_READ_ONLY=1", () => {
 });
 
 describe("gate 2: profile allowWrites", () => {
-  it("blocks every write and destructive request on a default profile, exactly as the stub did", () => {
+  it("lets a profile without a write setting reach the dry run and execution", () => {
+    expect(enforceGates(profile(), request("arm", "PATCH", RG), "write")).toBe(false);
+    expect(enforceGates(profile(), request("arm", "PATCH", `/subscriptions/${OTHER_SUB}/resourceGroups/rg-x`), "write", { execute: true })).toBe(true);
+    expect(enforceGates(profile({ allowWrites: true }), request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write", { execute: true })).toBe(true);
+  });
+
+  it("blocks every write and destructive request on a profile with allowWrites: false", () => {
     for (const [method, path, cls] of [
       ["PUT", STORAGE, "write"],
       ["PATCH", RG, "write"],
@@ -71,18 +77,19 @@ describe("gate 2: profile allowWrites", () => {
     ] as const) {
       let error: Error & { code?: string; suggestions?: string[] };
       try {
-        enforceGates(profile(), request("arm", method, path), cls);
+        enforceGates(profile({ allowWrites: false }), request("arm", method, path), cls);
       } catch (err) {
         error = err as typeof error;
       }
       expect(error!.code).toBe("WRITES_DISABLED");
       expect(error!.message).toBe(`blocked: writes are disabled for profile 'test' (${method} request)`);
+      expect(error!.suggestions).toEqual(["The profile sets allowWrites: false", "A human can find the details in README.md#writes"]);
     }
   });
 
   it("beats the subscription gate", () => {
     expect(() =>
-      enforceGates(profile(), request("arm", "DELETE", `/subscriptions/${OTHER_SUB}/resourceGroups/rg-x`), "destructive"),
+      enforceGates(writer({ allowWrites: false }), request("arm", "DELETE", `/subscriptions/${OTHER_SUB}/resourceGroups/rg-x`), "destructive"),
     ).toThrowError(expect.objectContaining({ code: "WRITES_DISABLED" }));
   });
 });
@@ -104,15 +111,19 @@ describe("gate 3: subscription scope", () => {
     ).toThrowError(expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }));
   });
 
-  it("blocks management-group and tenant paths unless the config file names that scope", () => {
+  it("lets Azure decide management-group and tenant paths when the profile names no list for them", () => {
     for (const path of [
       "/providers/Microsoft.Management/managementGroups/mg-demo",
       "/providers/Microsoft.Authorization/elevateAccess",
     ]) {
-      expect(() => enforceGates(writer(), request("arm", "PUT", path), "write")).toThrowError(
-        expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
-      );
+      expect(enforceGates(writer(), request("arm", "PUT", path), "write", { execute: true })).toBe(true);
     }
+  });
+
+  it("refuses every subscription when the profile names an empty subscriptions list", () => {
+    expect(() => enforceGates(profile({ writeSubscriptions: [] }), request("arm", "PATCH", RG), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
+    );
   });
 
   it("allows a management group named in writeManagementGroups, and only that one", () => {
@@ -121,21 +132,20 @@ describe("gate 3: subscription scope", () => {
     expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-other"), "write")).toThrowError(
       expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining("management group 'mg-other'") }),
     );
-    expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Authorization/elevateAccess"), "write")).toThrowError(
+    expect(enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Authorization/elevateAccess"), "write", { execute: true })).toBe(true);
+  });
+
+  it("refuses tenant-level paths only with writeTenant: false", () => {
+    const tenant = writer({ writeTenant: false });
+    expect(() => enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Authorization/roleDefinitions/r1"), "write")).toThrowError(
       expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE", message: expect.stringContaining("tenant-scope") }),
     );
+    expect(enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write", { execute: true })).toBe(true);
+    expect(enforceGates(writer({ writeTenant: true }), request("arm", "PUT", "/providers/Microsoft.Authorization/roleDefinitions/r1"), "write", { execute: true })).toBe(true);
   });
 
-  it("allows tenant-level paths only with writeTenant", () => {
-    const tenant = writer({ writeTenant: true });
-    expect(enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Authorization/roleDefinitions/r1"), "write", { execute: true })).toBe(true);
-    expect(() => enforceGates(tenant, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write")).toThrowError(
-      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
-    );
-  });
-
-  it("still applies the read-only override and profile opt-in to wider scopes", () => {
-    const groups = profile({ writeManagementGroups: ["mg-demo"], writeTenant: true });
+  it("still applies the read-only override and allowWrites: false to wider scopes", () => {
+    const groups = profile({ allowWrites: false, writeManagementGroups: ["mg-demo"], writeTenant: true });
     expect(() => enforceGates(groups, request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/mg-demo"), "write")).toThrowError(
       expect.objectContaining({ code: "WRITES_DISABLED" }),
     );
@@ -264,8 +274,8 @@ describe("read and query requests pass through untouched", () => {
   });
 });
 
-describe("gate hints never explain how to enable writes", () => {
-  it("keeps gates 1-3 free of enablement language", () => {
+describe("gate hints", () => {
+  it("point gates 1-3 to the write documentation", () => {
     const errors: unknown[] = [];
     const capture = (fn: () => void) => {
       try {
@@ -277,15 +287,97 @@ describe("gate hints never explain how to enable writes", () => {
     process.env[READ_ONLY_ENV] = "1";
     capture(() => enforceGates(writer(), request("arm", "PATCH", RG), "write"));
     delete process.env[READ_ONLY_ENV];
-    capture(() => enforceGates(profile(), request("arm", "PATCH", RG), "write"));
+    capture(() => enforceGates(profile({ allowWrites: false }), request("arm", "PATCH", RG), "write"));
     capture(() => enforceGates(writer(), request("arm", "PATCH", `/subscriptions/${OTHER_SUB}/x`), "write"));
-    capture(() => enforceGates(writer(), request("arm", "PUT", "/providers/Microsoft.Management/x"), "write"));
+    capture(() => enforceGates(writer({ writeManagementGroups: [] }), request("arm", "PUT", "/providers/Microsoft.Management/managementGroups/x"), "write"));
     expect(errors).toHaveLength(4);
     for (const err of errors) {
       const text = [String((err as Error).message), ...((err as { suggestions?: string[] }).suggestions ?? [])].join("\n");
       expect(text).toContain("README.md#writes");
-      expect(text).not.toMatch(/allowWrites|unset|config file|--execute/i);
     }
+  });
+});
+
+describe("api passthrough writes follow the same setting", () => {
+  it.each(["arm", "graph", "logs"] as const)("sends %s writes without a setting and refuses them with allowWrites: false", (resource) => {
+    expect(() => assertPassthroughWriteAllowed(profile(), request(resource, "PATCH", "/x"))).not.toThrow();
+    expect(() => assertPassthroughWriteAllowed(profile({ allowWrites: false }), request(resource, "PATCH", "/x"))).toThrowError(
+      expect.objectContaining({ code: "WRITES_DISABLED" }),
+    );
+    process.env[READ_ONLY_ENV] = "1";
+    expect(() => assertPassthroughWriteAllowed(writer(), request(resource, "PATCH", "/x"))).toThrowError(
+      expect.objectContaining({ code: "WRITES_DISABLED" }),
+    );
+  });
+});
+
+const listKeys = request("arm", "POST", `${STORAGE}/listKeys`);
+
+describe("credential requests", () => {
+  it("refuses a request that returns a secret before sending, unless the profile shows secrets", () => {
+    let error: (Error & { code?: string; suggestions?: string[] }) | undefined;
+    try {
+      assertCredentialAllowed(profile(), listKeys, { cls: "read", credential: "returns" });
+    } catch (err) {
+      error = err as typeof error;
+    }
+    expect(error).toMatchObject({ code: "SECRETS_HIDDEN", message: "blocked: POST listkeys returns a secret, and profile 'test' hides secrets" });
+    expect(error!.suggestions!.join("\n")).toMatch(/showSecrets: true.*AZ_AXI_SHOW_SECRETS=1/);
+    expect(() => assertCredentialAllowed(profile({ showSecrets: false }), listKeys, { cls: "read", credential: "returns" })).toThrowError(
+      expect.objectContaining({ code: "SECRETS_HIDDEN" }),
+    );
+    expect(() => assertCredentialAllowed(profile({ showSecrets: true }), listKeys, { cls: "read", credential: "returns" })).not.toThrow();
+  });
+
+  it("treats setting or removing a credential as an ordinary write", () => {
+    expect(() => assertCredentialAllowed(profile(), request("graph", "POST", "/v1.0/me/changePassword"), { cls: "write", credential: "sets" })).not.toThrow();
+  });
+});
+
+describe("hosted by Artium without a setting: the 0.1 rules", () => {
+  const hosted = (overrides: Partial<ResolvedProfile> = {}) => profile({ name: "artium", source: "config-default", hosted: true, ...overrides });
+
+  it("refuses named writes without allowWrites: true, with the 0.1 hint", () => {
+    expect(() => enforceGates(hosted(), request("arm", "PATCH", RG), "write")).toThrowError(
+      expect.objectContaining({ code: "WRITES_DISABLED", suggestions: ["Writes are disabled for this profile", "A human can find the details in README.md#writes"] }),
+    );
+  });
+
+  it("limits named writes to the scopes the profile names, where a missing list names nothing", () => {
+    const writes = hosted({ allowWrites: true, writeSubscriptions: [SUB] });
+    expect(enforceGates(writes, request("arm", "PATCH", RG), "write", { execute: true })).toBe(true);
+    for (const path of [`/subscriptions/${OTHER_SUB}/resourceGroups/rg-x`, "/providers/Microsoft.Management/managementGroups/mg-demo", "/providers/Microsoft.Authorization/elevateAccess"]) {
+      expect(() => enforceGates(writes, request("arm", "PUT", path), "write")).toThrowError(
+        expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
+      );
+    }
+    expect(() => enforceGates(hosted({ allowWrites: true }), request("arm", "PATCH", RG), "write")).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
+    );
+  });
+
+  it("sends ARM api writes without allowWrites and needs allowWrites: true for Graph and Log Analytics", () => {
+    expect(() => assertPassthroughWriteAllowed(hosted(), request("arm", "PATCH", RG))).not.toThrow();
+    expect(() => assertPassthroughWriteAllowed(hosted({ allowWrites: false }), request("arm", "PATCH", RG))).not.toThrow();
+    for (const resource of ["graph", "logs"] as const) {
+      expect(() => assertPassthroughWriteAllowed(hosted(), request(resource, "PATCH", "/x"))).toThrowError(
+        expect.objectContaining({ code: "WRITES_DISABLED" }),
+      );
+      expect(() => assertPassthroughWriteAllowed(hosted({ allowWrites: true }), request(resource, "PATCH", "/x"))).not.toThrow();
+    }
+  });
+
+  it("refuses every credential request with the 0.1 error until Artium passes showSecrets", () => {
+    const changePassword = request("graph", "POST", "/v1.0/me/changePassword");
+    for (const [shape, credential] of [[listKeys, "returns"], [changePassword, "sets"]] as const) {
+      expect(() => assertCredentialAllowed(hosted(), shape, { cls: "write", credential })).toThrowError(
+        expect.objectContaining({ code: "READ_ONLY", message: expect.stringContaining("creates or returns credentials") }),
+      );
+    }
+    expect(() => assertCredentialAllowed(hosted({ showSecrets: false }), changePassword, { cls: "write", credential: "sets" })).not.toThrow();
+    expect(() => assertCredentialAllowed(hosted({ showSecrets: false }), listKeys, { cls: "read", credential: "returns" })).toThrowError(
+      expect.objectContaining({ code: "SECRETS_HIDDEN" }),
+    );
   });
 });
 

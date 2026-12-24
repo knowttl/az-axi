@@ -1,4 +1,5 @@
 import { KqlError, type KqlDiagnostic } from "./errors.js";
+import { cutBeforeMark, hideReasonBeforeCut, printedLength } from "./redact.js";
 
 /** Parse without schema analysis so workspace functions and unknown names remain server concerns. */
 export async function assertKqlSyntax(query: string): Promise<void> {
@@ -140,5 +141,7 @@ export function partialErrorText(error: KustoPartialError | undefined): string |
   const inner = deepestInnerMessage(error);
   if (inner && inner !== (error.message ?? "").trim()) extras.push(inner);
   const joined = extras.length > 0 ? `${head}; ${extras.join("; ")}` : head;
-  return joined.length > 500 ? `${joined.slice(0, 500)}...` : joined;
+  if (joined.length <= 500) return joined;
+  const hidden = hideReasonBeforeCut(joined);
+  return printedLength(hidden) > 500 ? `${hidden.slice(0, cutBeforeMark(hidden, 500))}...` : hidden;
 }

@@ -6,14 +6,15 @@ import { profileFromArgs } from "../lib/context.js";
 import { assertOperationUrl, LRO_HOST, operationUrls, opStatusCommand } from "../lib/lro.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
 import { readStdinIfPiped } from "../lib/stdin.js";
-import { countLine, pickFields, truncate } from "../lib/format.js";
-import { classifyRequest } from "../lib/policy.js";
-import { commandFlags, commandMeta } from "../lib/registry.js";
+import { countLine, cutHidden, pickFields, truncate } from "../lib/format.js";
+import { hideRawText } from "../lib/redact.js";
+import { inspectRequest } from "../lib/policy.js";
+import { API_METHOD_EFFECTS, commandFlags, commandMeta } from "../lib/registry.js";
 import type { Resource, ResolvedProfile } from "../lib/config.js";
 
 export const meta = commandMeta("api");
 
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const;
+const METHODS = Object.keys(API_METHOD_EFFECTS);
 const KNOWN_FLAGS = commandFlags("api");
 const STRING_TRUNCATE = 4000;
 const MAX_PAGES = 10;
@@ -183,7 +184,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const profile = profileFromArgs(args);
   const url = buildUrl({ resource, path, query, apiVersion });
   const requestUrl = new URL(url);
-  const cls = classifyRequest({ resource, method, path: requestUrl.pathname, body });
+  const { cls } = inspectRequest({ resource, method, path: requestUrl.pathname, body });
   const classifiedWrite = cls === "write" || cls === "destructive";
   const isWrite = resource === "arm" && classifiedWrite;
 
@@ -199,10 +200,10 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const operation = acceptedWrite ? operationFields(first, profile, requestUrl) : undefined;
 
   if (rawFlag || typeof first.body === "string") {
-    const text = typeof first.body === "string" ? first.body : JSON.stringify(first.body);
+    const text = hideRawText(typeof first.body === "string" ? first.body : JSON.stringify(first.body) ?? "");
     return {
       status: first.status,
-      body: full ? text : truncate(text ?? "", STRING_TRUNCATE).text,
+      body: full ? text : cutHidden(text, STRING_TRUNCATE).text,
       ...operation,
     };
   }

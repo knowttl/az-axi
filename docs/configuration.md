@@ -25,7 +25,7 @@ az-axi auth status
 az-axi config path
 ```
 
-Example configuration with named writes disabled:
+Example configuration where `work` can read and write with its Azure access and `ci` never writes:
 
 ```json
 {
@@ -43,7 +43,8 @@ Example configuration with named writes disabled:
       "auth": "token",
       "armToken": { "env": "AZ_AXI_ARM_TOKEN" },
       "logsToken": { "env": "AZ_AXI_LOGS_TOKEN" },
-      "graphToken": { "env": "AZ_AXI_GRAPH_TOKEN" }
+      "graphToken": { "env": "AZ_AXI_GRAPH_TOKEN" },
+      "allowWrites": false
     }
   }
 }
@@ -54,13 +55,14 @@ Example configuration with named writes disabled:
 | `auth` | Required: `az` or `token` |
 | `tenantId` | Tenant passed to Azure CLI token acquisition |
 | `managementGroup` | Default Resource Graph scope |
-| `subscriptions` | Default read scope; absent/empty means all accessible subscriptions; also the fixed named-write allowlist when writes are enabled |
+| `subscriptions` | Default read scope, where absent or empty means all accessible subscriptions. When present it is also the fixed list of subscriptions named writes may target, so an empty list allows no subscription writes |
 | `workspaces` | Alias to Log Analytics workspace customer GUID, not ARM resource ID |
 | `armToken`, `logsToken`, `graphToken`, `storageToken`, `vaultToken`, `registryToken` | SecretRefs, defaulting to the corresponding `AZ_AXI_<RESOURCE>_TOKEN` env variable |
 | `description` | Profile description |
-| `allowWrites` | Human-edited opt-in for named write commands, requiring at least one write scope: non-empty `subscriptions`, `writeManagementGroups` or `writeTenant`. `api` writes to Graph and Log Analytics also need it, and ARM `api` writes do not use it. See [Writes](safety.md#writes) |
-| `writeManagementGroups` | Human-edited list of management group names that named writes may target when `allowWrites` is `true`. See [Writes](safety.md#writes) |
-| `writeTenant` | Human-edited `true` lets named writes target tenant-level scopes outside any subscription or management group when `allowWrites` is `true`. See [Writes](safety.md#writes) |
+| `allowWrites` | Human-edited read/write setting. `false` refuses every write, including `api` writes. Absent or `true` lets Azure RBAC decide. See [Writes](safety.md#writes) |
+| `writeManagementGroups` | Optional human-edited restriction: when present, named writes may target only these management groups. See [Writes](safety.md#writes) |
+| `writeTenant` | Optional human-edited restriction: `false` refuses named writes to tenant-level scopes outside any subscription or management group. See [Writes](safety.md#writes) |
+| `showSecrets` | Human-edited `true` shows secret values Azure returns and allows actions whose answer is a secret. Absent or `false` hides them. az-axi's own credential is never shown. See [Secrets Azure returns](safety.md#secrets-azure-returns) |
 
 Native selectors include `--profile`, `--tenant`, `--subscription`, `--management-group` and `--config`.
 Read scope resolves from flags, then the selected profile.
@@ -113,7 +115,9 @@ SecretRefs may name additional variables explicitly.
 | `AZ_AXI_VAULT_TOKEN` | Default native Key Vault token variable for `https://vault.azure.net/` |
 | `AZ_AXI_REGISTRY_TOKEN` | Default native ACR token variable for `https://containerregistry.azure.net` |
 | `AZ_AXI_READ_ONLY` | `1` or `true` blocks every write, including `api` passthrough writes; `0`, `false` or unset is off (case-insensitive); any other value fails with `CONFIG_INVALID` |
+| `AZ_AXI_SHOW_SECRETS` | `1` or `true` shows secret values Azure returns for an environment profile, like `showSecrets` on a file profile. `0`, `false` or unset hides them, and any other value fails with `CONFIG_INVALID` |
 | `AZ_AXI_WRITE_LOG` | Named-write log path override |
+| `AZ_AXI_HOSTED` | Set to `1` by Artium on every run it hosts, so absent settings keep the 0.1 rules (see [Hosted by Artium](safety.md#hosted-by-artium)). `0`, `false` or unset is a normal run, and any other value fails with `CONFIG_INVALID` |
 | `NODE_EXTRA_CA_CERTS` | PEM root CA file for Node.js on networks with TLS-inspecting proxies |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix roots; defaults are `~/.config` and `~/.local/state`; ignored on Windows |
 | `APPDATA`, `LOCALAPPDATA` | Windows roots; fall back to `~/AppData/Roaming` and `~/AppData/Local` |

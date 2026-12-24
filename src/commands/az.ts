@@ -69,7 +69,7 @@ export async function run(argv: string[], signal?: AbortSignal): Promise<Record<
   const subscription = flags.subscription!;
   if (!profile.tenant || !UUID.test(profile.tenant) || profile.managementGroup || profile.subscriptions?.length !== 1 ||
     profile.subscriptions[0]?.toLowerCase() !== subscription.toLowerCase() ||
-    profile.writeSubscriptions.length !== 1 || profile.writeSubscriptions[0]?.toLowerCase() !== subscription.toLowerCase()) {
+    profile.writeSubscriptions?.length !== 1 || profile.writeSubscriptions[0]?.toLowerCase() !== subscription.toLowerCase()) {
     refuse("passthrough requires an explicit profile tenant and one matching configured subscription; scope overrides cannot widen it");
   }
   const tenant = profile.tenant!;

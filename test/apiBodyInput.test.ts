@@ -93,7 +93,7 @@ describe("built API body inputs, offline only", () => {
     ];
     refused.forEach((result, index) => {
       expect(result.status, result.stdout + result.stderr).toBe(2);
-      expect(result.stdout).toContain(["WRITES_DISABLED", "WRITES_DISABLED", "READ_ONLY"][index]);
+      expect(result.stdout).toContain(["WRITES_DISABLED", "WRITES_DISABLED", "SECRETS_HIDDEN"][index]);
     });
     expect(requests()).toEqual([]);
     const sent = [

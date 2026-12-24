@@ -7,6 +7,7 @@ import {
   loadConfig,
   saveConfig,
   writeStatus,
+  hostedByArtium,
   type AuthMode,
   type ConfigFile,
   type Profile,
@@ -65,7 +66,7 @@ function listProfiles(explicit: string | undefined): Record<string, unknown> {
         : subscriptions?.length
           ? `${subscriptions.length} subscriptions`
           : "all",
-      writes: writeStatus(p.allowWrites, subscriptions ?? []).label,
+      writes: writeStatus({ ...p, writeSubscriptions: subscriptions, ...(hostedByArtium() ? { hosted: true } : {}) }).label,
       description: p.description ?? "",
     };
   });
@@ -115,10 +116,14 @@ function initProfile(args: ReturnType<typeof parseArgs>, explicit: string | unde
     ]);
   }
 
-  // The profile is replaced wholesale and never carries `allowWrites`: enabling
-  // writes is a human edit of the config file, and no flag exists for it.
+  // The profile is replaced from the flags, while the hand-edited settings no
+  // flag sets keep their values, so a rerun cannot turn writes or secrets on.
   const { config: existing } = loadConfig(explicit);
   const config: ConfigFile = existing ?? { version: 1, profiles: {} };
+  const previous = Object.hasOwn(config.profiles, name) ? config.profiles[name] : undefined;
+  for (const key of ["allowWrites", "writeManagementGroups", "writeTenant", "showSecrets"] as const) {
+    if (previous?.[key] !== undefined) Object.assign(profile, { [key]: previous[key] });
+  }
   config.profiles[name] = profile;
   const makeDefault = flagBool(args, "default") || !config.defaultProfile;
   if (makeDefault) config.defaultProfile = name;
@@ -129,7 +134,7 @@ function initProfile(args: ReturnType<typeof parseArgs>, explicit: string | unde
     profile: name,
     auth,
     default: makeDefault,
-    writes: writeStatus(undefined, []).label,
+    writes: writeStatus({ ...profile, writeSubscriptions: profile.subscriptions, ...(hostedByArtium() ? { hosted: true } : {}) }).label,
     help: ["Run `az-axi doctor` to verify the profile", "Run `az-axi sub list` to see visible subscriptions"],
   };
 }

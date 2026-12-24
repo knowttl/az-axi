@@ -107,7 +107,7 @@
     {
       "command": "tag update",
       "effect": "write",
-      "note": "Subscription or management-group scope the profile names"
+      "note": "Subscription or management-group scope, limited only by write lists the profile sets"
     },
     {
       "command": "graph query",
@@ -240,7 +240,15 @@
     {
       "command": "api",
       "effect": "dynamic",
-      "note": "GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides"
+      "note": "GET, HEAD, reviewed query POSTs and actions that only list a secret read. Other methods write to the selected --resource (arm, graph or logs) under the profile's read/write setting, and the service decides",
+      "methods": {
+        "GET": "read",
+        "HEAD": "read",
+        "POST": "write",
+        "PUT": "write",
+        "PATCH": "write",
+        "DELETE": "write"
+      }
     },
     {
       "command": "op status",

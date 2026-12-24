@@ -1,6 +1,7 @@
 import { AxiError } from "axi-sdk-js";
-import { readOnlyForced, type Resource, type ResolvedProfile } from "./config.js";
-import { DESTRUCTIVE_ACTIONS, type RequestClass, type RequestShape } from "./policy.js";
+import { profileAllowsWrites, readOnlyForced, secretsShown, type ResolvedProfile } from "./config.js";
+import { DESTRUCTIVE_ACTIONS, type RequestClass, type RequestInspection, type RequestShape } from "./policy.js";
+import { SHOW_SECRETS_HINT } from "./redact.js";
 import { canonicalSegments } from "./requestPath.js";
 import { formatFlagValue } from "./shell.js";
 
@@ -11,11 +12,6 @@ export interface GateOptions {
   confirm?: string;
 }
 
-/** Hints for gates 1-3 never explain how writes are enabled (PLAN.md Section 6.13.2). */
-const WRITES_DISABLED_HINTS = [
-  "Writes are disabled for this profile",
-  "A human can find the details in README.md#writes",
-];
 
 /** Strips a trailing query string or fragment so gates see the path only. */
 function barePath(path: string): string {
@@ -71,20 +67,18 @@ export function managementGroupOfPath(path: string): string | undefined {
 }
 
 /**
- * Resources whose `api` writes need the profile's existing write setting.
- * The owner has not decided whether writes are on by default, so Graph and
- * Log Analytics writes need `allowWrites` until then, and ARM passthrough
- * stays as it was. Changing this one line changes that decision.
+ * Gate 2 on its own: `allowWrites: false` refuses writes. A hosted profile
+ * keeps the 0.1 rule that writes need `allowWrites: true`.
  */
-export const API_WRITES_NEED_ALLOW_WRITES: ReadonlySet<Resource> = new Set<Resource>(["graph", "logs"]);
-
-/** Gate 2 on its own: the profile must have opted in to writes. */
 export function assertProfileAllowsWrites(profile: ResolvedProfile, method: string): void {
-  if (profile.allowWrites !== true) {
+  if (!profileAllowsWrites(profile)) {
     throw new AxiError(
       `blocked: writes are disabled for profile '${profile.name}' (${method.toUpperCase()} request)`,
       "WRITES_DISABLED",
-      WRITES_DISABLED_HINTS,
+      [
+        profile.hosted ? "Writes are disabled for this profile" : "The profile sets allowWrites: false",
+        "A human can find the details in README.md#writes",
+      ],
     );
   }
 }
@@ -100,9 +94,50 @@ export function assertNotReadOnlyForced(method: string): void {
 }
 
 /**
+ * The `api` write gate: the same read/write setting as named writes, without
+ * their scope lists. A hosted profile keeps the 0.1 rule, where ARM writes
+ * ignore `allowWrites` and Graph and Log Analytics writes need it.
+ */
+export function assertPassthroughWriteAllowed(profile: ResolvedProfile, request: RequestShape): void {
+  assertNotReadOnlyForced(request.method);
+  if (!profile.hosted || request.resource !== "arm") assertProfileAllowsWrites(profile, request.method);
+}
+
+/**
+ * A request whose answer carries a secret needs showSecrets. Setting or
+ * removing a credential is an ordinary write. A hosted profile without
+ * showSecrets keeps the 0.1 rule that refuses both.
+ */
+export function assertCredentialAllowed(profile: ResolvedProfile, request: RequestShape, inspected: RequestInspection): void {
+  if (inspected.credential === undefined) return;
+  const action = `${request.method.toUpperCase()} ${canonicalSegments(request.path).at(-1)}`;
+  if (profile.hosted && profile.showSecrets === undefined) {
+    throw new AxiError(`blocked: ${action} creates or returns credentials`, "READ_ONLY", [
+      "az-axi never calls actions that create or return keys, secrets or credentials",
+      "Use the Azure portal or the Azure CLI for these",
+    ]);
+  }
+  if (inspected.credential === "returns" && !secretsShown(profile)) {
+    throw new AxiError(`blocked: ${action} returns a secret, and profile '${profile.name}' hides secrets`, "SECRETS_HIDDEN", [
+      "Nothing was sent",
+      SHOW_SECRETS_HINT,
+    ]);
+  }
+}
+
+/** A scope list restricts named writes only when present; a hosted profile keeps the 0.1 lists, where absent names nothing. */
+function writeScopeAllowed(profile: ResolvedProfile, subscription: string | undefined, managementGroup: string | undefined): boolean {
+  const names = (list: readonly string[] | undefined, value: string) =>
+    list === undefined ? !profile.hosted : list.some((item) => item.toLowerCase() === value);
+  if (subscription !== undefined) return names(profile.writeSubscriptions, subscription);
+  if (managementGroup !== undefined) return names(profile.writeManagementGroups, managementGroup);
+  return profile.hosted ? profile.writeTenant === true : profile.writeTenant !== false;
+}
+
+/**
  * Applies named-command gates to `write` and `destructive` requests in order,
  * stopping at the first failure:
- * READ_ONLY env, profile allowWrites, subscription scope, then (when the caller
+ * READ_ONLY env, profile allowWrites, scope lists, then (when the caller
  * passes `execute`) the destructive confirm and the execute step. Without
  * `execute` the caller runs the dry run (Section 6.13.3). Returns true only
  * when execution is permitted; the client refuses writes otherwise.
@@ -119,21 +154,15 @@ export function enforceGates(
   // Gate 1: $AZ_AXI_READ_ONLY=1 overrides every profile.
   assertNotReadOnlyForced(method);
 
-  // Gate 2: the profile must opt in.
+  // Gate 2: `allowWrites: false` refuses writes.
   assertProfileAllowsWrites(profile, method);
 
-  // Gate 3: the write must target a scope the config file itself names:
-  // a subscription in `subscriptions` (copied to `writeSubscriptions` before
-  // any flag or env override, so neither can widen it), a management group in
-  // `writeManagementGroups`, or any tenant-level scope with `writeTenant`.
+  // Gate 3: a scope list the profile itself names restricts the target:
+  // `subscriptions` (copied to `writeSubscriptions` before any flag override,
+  // so a flag cannot widen it), `writeManagementGroups`, or `writeTenant: false`.
   const subscription = subscriptionOfPath(request.path);
   const managementGroup = subscription === undefined ? managementGroupOfPath(request.path) : undefined;
-  const allowed = subscription !== undefined
-    ? profile.writeSubscriptions.some((id) => id.toLowerCase() === subscription)
-    : managementGroup !== undefined
-      ? (profile.writeManagementGroups ?? []).some((name) => name.toLowerCase() === managementGroup)
-      : profile.writeTenant === true;
-  if (!allowed) {
+  if (!writeScopeAllowed(profile, subscription, managementGroup)) {
     throw new AxiError(
       subscription !== undefined
         ? `blocked: writes to subscription '${subscription}' are disabled for profile '${profile.name}' (${method} request)`

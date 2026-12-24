@@ -75,7 +75,7 @@ describe("session summary", () => {
     expect(sessionSummary([])).toEqual({
       profile: "work",
       scope: "for 1 subscription",
-      writes: "disabled (default)",
+      writes: "ENABLED, named writes limited to 1 subscription",
       version: VERSION,
       help: ["Run `az-axi` for the live dashboard"],
     });
@@ -91,8 +91,10 @@ describe("session summary", () => {
   });
 
   it("reports write posture including the read-only override", () => {
+    writeConfig({ version: 1, profiles: { prod: { auth: "az", allowWrites: false, subscriptions: [SUB] } } });
+    expect(sessionSummary([])).toMatchObject({ writes: "disabled (allowWrites: false)" });
     writeConfig({ version: 1, profiles: { prod: { auth: "az", allowWrites: true, subscriptions: [SUB] } } });
-    expect(sessionSummary([])).toMatchObject({ writes: "ENABLED for 1 subscription" });
+    expect(sessionSummary([])).toMatchObject({ writes: "ENABLED, named writes limited to 1 subscription" });
     process.env.AZ_AXI_READ_ONLY = "1";
     expect(sessionSummary([])).toMatchObject({ writes: "disabled (AZ_AXI_READ_ONLY)" });
   });

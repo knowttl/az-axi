@@ -16,7 +16,7 @@ export function useOfflineHttp() {
 
   beforeEach(() => {
     dir = mkdtempSync(join(process.cwd(), ".az-axi-test-"));
-    for (const key of ["PROFILE", "SUBSCRIPTIONS", "SUBSCRIPTION", "TENANT_ID", "TENANT", "MANAGEMENT_GROUP", "READ_ONLY"]) {
+    for (const key of ["PROFILE", "SUBSCRIPTIONS", "SUBSCRIPTION", "TENANT_ID", "TENANT", "MANAGEMENT_GROUP", "READ_ONLY", "HOSTED", "SHOW_SECRETS"]) {
       vi.stubEnv(`AZ_AXI_${key}`, undefined);
     }
     vi.stubEnv("AZ_AXI_CONFIG", join(dir, "config.json"));

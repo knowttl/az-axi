@@ -1,3 +1,4 @@
+import { cutBeforeMark, hideBeforeCut, printedLength } from "./redact.js";
 export const DEFAULT_TRUNCATE = 1200;
 
 export interface Truncated {
@@ -6,11 +7,17 @@ export interface Truncated {
   total: number;
 }
 
+/** Text over the limit has its secrets hidden before it is cut. */
 export function truncate(value: string, limit = DEFAULT_TRUNCATE): Truncated {
-  const total = value.length;
+  return cutHidden(value.length > limit ? hideBeforeCut(value) : value, limit);
+}
+
+/** Cuts text whose secrets are hidden already. */
+export function cutHidden(value: string, limit = DEFAULT_TRUNCATE): Truncated {
+  const total = printedLength(value);
   if (total <= limit) return { text: value, truncated: false, total };
   return {
-    text: `${value.slice(0, limit)}\n... (truncated, ${total} chars total)`,
+    text: `${value.slice(0, cutBeforeMark(value, limit))}\n... (truncated, ${total} chars total)`,
     truncated: true,
     total,
   };

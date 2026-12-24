@@ -221,7 +221,7 @@ async function resolveSubscriptionIds(
     const wanted = new Set(flagSubs.map((id) => id.toLowerCase()));
     const narrowed =
       Boolean(profile.managementGroup) ||
-      profile.writeSubscriptions.length === 0 ||
+      !profile.writeSubscriptions?.length ||
       profile.writeSubscriptions.some((id) => !wanted.has(id.toLowerCase()));
     const ids = uniqueIds(flagSubs);
     return {

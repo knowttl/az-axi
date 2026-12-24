@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearCredentialCache } from "../src/lib/auth.js";
 import type { ResolvedProfile } from "../src/lib/config.js";
 import { dryRun, type DryRunRequest } from "../src/lib/dryRun.js";
+import { finishRedaction, showVendorSecrets } from "../src/lib/redact.js";
 
 const SUB = "00000000-0000-0000-0000-000000000021";
 const RG = `/subscriptions/${SUB}/resourceGroups/rg-demo`;
@@ -18,8 +19,8 @@ const profile: ResolvedProfile = { name: "writer", source: "implicit", auth: "to
   subscriptions: [SUB], writeSubscriptions: [SUB] };
 const fetchMock = vi.fn();
 
-const preview = (overrides: Partial<DryRunRequest>) => dryRun({ profile, resource: "arm", method: "PATCH",
-  path: STORAGE, cls: "write", body: undefined, apiVersion: "1", ...overrides });
+const preview = async (overrides: Partial<DryRunRequest>) => finishRedaction(await dryRun({ profile, resource: "arm", method: "PATCH",
+  path: STORAGE, cls: "write", body: undefined, apiVersion: "1", ...overrides })).value;
 
 function onlyGets(): void {
   for (const [, init] of fetchMock.mock.calls as Array<[string, { method?: string } | undefined]>) {
@@ -110,6 +111,18 @@ describe("dedicated write dry runs", () => {
       { path: "properties.nested.clientSecret", from: "***redacted***", to: "***redacted***" },
     ]);
     expect(JSON.stringify(result)).not.toMatch(/old-password|new-password|old-secret|new-secret/);
+  });
+
+  it("keeps hiding secret values in a preview when the profile shows secrets", async () => {
+    fetchMock.mockImplementation(async () => json({ properties: { adminPassword: "old-password" } }));
+    try {
+      showVendorSecrets(true);
+      const result = await preview({ method: "PUT", body: { properties: { adminPassword: "new-password" } } });
+      expect(JSON.stringify(result)).not.toMatch(/old-password|new-password/);
+      expect(result.changes).toEqual([{ path: "properties.adminPassword", from: "***redacted***", to: "***redacted***" }]);
+    } finally {
+      showVendorSecrets(false);
+    }
   });
 
   it("redacts removed PUT secrets", async () => {

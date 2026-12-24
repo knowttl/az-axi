@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decode, encode } from "@toon-format/toon";
 import { describe, expect, it } from "vitest";
-import { redact } from "../src/lib/redact.js";
+import { finishRedaction, redact } from "../src/lib/redact.js";
 import { packageInfo } from "../src/lib/version.js";
 
 // Synthetic wire corpus: snapshots include the final newline consumed by agents.
@@ -20,7 +20,7 @@ const corpus = [
 
 describe("TOON output compatibility", () => {
   it.each(corpus)("renders %s", (_name, value) => {
-    expect(`${encode(redact(value))}\n`).toMatchSnapshot();
+    expect(`${encode(finishRedaction(redact(value)).value)}\n`).toMatchSnapshot();
   });
 
   it.each(corpus)("preserves the redacted data in %s", (_name, value) => {
