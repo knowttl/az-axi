@@ -3,6 +3,13 @@
 All notable changes to az-axi are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.2](https://github.com/knowttl/az-axi/compare/v0.2.1...v0.2.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* let Azure decide named writes in a hosted run without a write scope ([#167](https://github.com/knowttl/az-axi/issues/167)) ([840e4bb](https://github.com/knowttl/az-axi/commit/840e4bbe40b936c12d89f65c30a92de4259db2c9))
+
 ## [0.2.1](https://github.com/knowttl/az-axi/compare/v0.2.0...v0.2.1) (2026-12-24)
 
 
