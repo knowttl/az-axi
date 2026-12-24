@@ -123,8 +123,8 @@ describe("redact", () => {
   });
 
   it("hides scalars in a list under a secret-looking name and keeps the rows of a list of records", () => {
-    expect(redact({ passwords: ["p1", 2, true, null, ""], secrets: [{ name: "db", id: "https://kv/secrets/db" }] }))
-      .toEqual({ passwords: [REDACTED, REDACTED, true, null, ""], secrets: [{ name: "db", id: "https://kv/secrets/db" }] });
+    expect(redact({ passwords: ["p1", 2, true, null, ""], secrets: [{ name: "db", id: "https://kv.vault.azure.net/secrets/db" }] }))
+      .toEqual({ passwords: [REDACTED, REDACTED, true, null, ""], secrets: [{ name: "db", id: "https://kv.vault.azure.net/secrets/db" }] });
   });
 
   it("redacts name/value pairs only inside passwords or keys arrays", () => {
@@ -247,7 +247,7 @@ describe("redact", () => {
     for (const note of ["token=***redacted***realsecret=", "sig=***redacted***YWJj=", "x?a=1&sig=abc", "Server=s;Password=p4ss;", "Pwd=p4ss", "access_token=abc"]) {
       expect(shown(note), note).toEqual({ value: { note: REDACTED }, hidden: true });
     }
-    for (const note of ["token=***redacted***", "sig=\"***redacted***\"", "***redacted***", "https://x/?$skiptoken=abc", "Password=;"]) {
+    for (const note of ["token=***redacted***", "sig=\"***redacted***\"", "***redacted***", "https://example.com/?$skiptoken=abc", "Password=;"]) {
       expect(shown(note), note).toEqual({ value: { note }, hidden: false });
     }
   });
@@ -282,7 +282,7 @@ describe("redact", () => {
       '<html>{"name": "a", "clientSecret": "s3cret", "partial',
       "password=p4ss&user=me Authorization: Bearer abc.def",
       '<Password>p4ss</Password> <Item key="k" password="p4ss"/>',
-      "https://a.blob.core.windows.net/c?sv=1&sig=abc token=***redacted*** $skiptoken=page2",
+      "https://stexample.blob.core.windows.net/c?sv=1&sig=abc token=***redacted*** $skiptoken=page2",
       "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.c2ln",
       "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY----- end",
     ].join("\n");
@@ -290,7 +290,7 @@ describe("redact", () => {
       `<html>{"name": "a", "clientSecret": "${REDACTED}", "partial`,
       `password=${REDACTED}&user=me Authorization: Bearer ${REDACTED}`,
       `<Password>${REDACTED}</Password> <Item key="k" password="${REDACTED}"/>`,
-      `https://a.blob.core.windows.net/c?sv=1&sig=${REDACTED} token=${REDACTED} $skiptoken=page2`,
+      `https://stexample.blob.core.windows.net/c?sv=1&sig=${REDACTED} token=${REDACTED} $skiptoken=page2`,
       REDACTED,
       `${REDACTED} end`,
     ].join("\n"));
