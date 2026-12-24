@@ -148,7 +148,19 @@ Named writes need `allowWrites: true` and a scope the profile names, and `allowW
 Graph and Log Analytics are only read, whatever `allowWrites` says, so every other request to them, `$batch` included, is refused with `READ_ONLY`, and ARM `api` writes are sent as before.
 `tag update --management-group` is refused until the profile names a management group in `writeManagementGroups`, and the subscription in the path of a named write must be spelled without percent-encoding.
 `--no-truncate` is not a flag of a hosted run, and an ARM resource ID in a Resource Graph cell is cut like any other text.
-A read is sent with every path spelling 0.1 sent, while a write with a double slash, an encoded slash or a dot segment in its path is refused as elsewhere.
+A read is sent with every path spelling 0.1 sent.
+A write or a query POST, which 0.1 also sent with any spelling, needs the plain path, and these spellings are refused as elsewhere:
+
+- a double slash, also in front or at the end, and an encoded slash (`%2F`)
+- a dot segment, also written `%2e`
+- a backslash or a control character, plain or encoded
+- malformed percent-encoding, such as `rg%`
+- a segment that is still encoded after one decode, such as `https%253A%252F%252Fhost`
+- a tab or a line end in the host part of a full URL
+- a credential action with something behind its name, such as `listkeys()` or `list,`
+
+A line end behind the whole path, as a file with Windows line ends gives it, is dropped before the checks.
+`tag update` refuses the same spellings in `--resource-id`, with one slash at the end still allowed, and the other named writes refuse a control character in a name, both in the preview too.
 While `showSecrets` is absent, every request that sets or returns a credential is refused with `READ_ONLY`, and answers, raw text included, are printed as 0.1 printed them, without the `secretsHidden` line, apart from the tool's own credential, which is always hidden.
 A write refused with 401 or 403 then keeps the 0.1 message, which gives no reason from Azure for a rejected credential.
 `config list`, `config init` and `doctor` show the 0.1 write labels.

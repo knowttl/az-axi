@@ -38,7 +38,7 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     () => `${pick(["?", "&", ""])}${pick(["sig", "token", "code"])}=${canary()}`,
     () => `${pick(["AccountKey", "SharedAccessKey", "Password"])}=${canary()};`,
     () => `Authorization: ${pick(["Bearer", "Basic"])} ${pick([canary(), ownForm(own)])}`,
-    () => `eyJ${canary()}.${canary()}.${canary()}`,
+    () => `${pick(["", own])}eyJ${canary()}.${canary()}.${canary()}`,
     () => `-----BEGIN PRIVATE KEY-----\n${canary()}\n${pick(["-----END PRIVATE KEY-----", ""])}`,
     () => `https://${pick(["", `user:${canary()}@`])}h.example.com/${canary()}?a=${canary()}`,
     () => `"${pick(["password", "name"])}": "${canary()}"`,
@@ -48,15 +48,27 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     return long && random() < 0.3 ? `${text()} ${"pad ".repeat(Math.floor(random() * 130))}${text()}` : text();
   };
 
-  /** What each version printed for the same vendor text: as a field, as an error and as an error inside a partial answer. */
-  type Printed = { output: string; error: string; partial: string };
+  /**
+   * What each version printed for the same vendor text: as a field, as an error, as an error whose JSON
+   * writes each slash as `\/`, as an error code and as an error inside a partial answer.
+   */
+  type Printed = { output: string; error: string; escaped: string; code: string; partial: string };
+  const errorBody = (error: { code: string; message: string }, escaped = false): string => {
+    const body = JSON.stringify({ error });
+    return escaped ? body.replaceAll("/", "\\/") : body;
+  };
   const PARTIAL = "Log Analytics reported a partial error (PartialError): m; ";
   const v01Prints = (text: string, own: string): Printed => {
     const joined = `${PARTIAL}${text}`;
     const print = (value: unknown) => v01.redactText(JSON.stringify(v01.redact(value)));
+    // 0.1 replaced the sent credential in the answer as it came, before it read the JSON.
+    const read = (body: string) => (JSON.parse(body.split(own).join(v01.REDACTED)) as { error: { code: string; message: string } }).error;
+    const denied = (escaped: boolean) => print({ error: `access denied: ${read(errorBody({ code: "AuthorizationFailed", message: text }, escaped)).message.slice(0, 400)}` });
     return {
       output: print({ note: text, clientSecret: text }),
-      error: print({ error: `access denied: ${text.split(own).join(v01.REDACTED).slice(0, 400)}` }),
+      error: denied(false),
+      escaped: denied(true),
+      code: print({ help: [`error code: ${read(errorBody({ code: text, message: "m" })).code}`] }),
       partial: print({ warning: joined.length > 500 ? `${joined.slice(0, 500)}...` : joined }),
     };
   };
@@ -66,12 +78,14 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     return {
       output: print({ note: text, clientSecret: text }),
       error: print({ error: `access denied: ${error.slice(0, v02.cutBeforeMark(error, 400))}` }),
+      escaped: print({ error: `access denied: ${error.slice(0, v02.cutBeforeMark(error, 400))}` }),
+      code: print({ help: [`error code: ${text}`] }),
       partial: print({ warning: joined.length <= 500 ? joined : v02.printedLength(hidden) > 500 ? `${hidden.slice(0, v02.cutBeforeMark(hidden, 500))}...` : hidden }),
     };
   };
   const nowPrints = async (text: string): Promise<Printed> => {
-    const api = async (status: number, body: unknown) => {
-      http.fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    const api = async (status: number, body: string) => {
+      http.fetchMock.mockImplementationOnce(async () => new Response(body, { status }));
       try {
         return redactText(JSON.stringify(await runCommand("api", ["GET", TARGET, "--api-version", "1", "--full"])));
       } catch (error) {
@@ -81,7 +95,9 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     http.fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ tables: [{ name: "PrimaryResult", columns: [{ name: "a", type: "string" }], rows: [["b"]] }],
       error: { code: "PartialError", message: "m", details: [{ message: text }] } })));
     const partial = redactText(JSON.stringify(await runCommand("logs", ["query", "Heartbeat", "--workspace", SUB])));
-    return { output: await api(200, { note: text, clientSecret: text }), error: await api(403, { error: { code: "AuthorizationFailed", message: text } }), partial };
+    const denied = { code: "AuthorizationFailed", message: text };
+    return { output: await api(200, JSON.stringify({ note: text, clientSecret: text })), error: await api(403, errorBody(denied)), escaped: await api(403, errorBody(denied, true)),
+      code: await api(403, errorBody({ code: text, message: "m" })), partial };
   };
   const shownIn = (text: string) => new Set(text.match(/c\d{6}v/g) ?? []);
 
@@ -105,12 +121,12 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     v01.registerSecret(own);
     v02.registerSecret(own);
     v02.setSecretMode(showSecrets ? "shown" : "hidden");
-    const shown = { output: 0, error: 0, partial: 0 };
+    const shown = { output: 0, error: 0, escaped: 0, code: 0, partial: 0 };
     for (let round = 0; round < 400; round++) {
       // Longer hidden parts can move text before a cut, so only the 0.1 cut, which stays where it was, is compared with long text.
       const text = vendorText(own, version === "0.1.18");
       const before = version === "0.1.18" ? v01Prints(text, own) : v02Prints(text, own), now = await nowPrints(text);
-      for (const surface of ["output", "error", "partial"] as const) {
+      for (const surface of ["output", "error", "escaped", "code", "partial"] as const) {
         const visible = shownIn(before[surface]);
         const extra = [...shownIn(now[surface])].filter((value) => !visible.has(value));
         expect(extra, `${surface}: ${JSON.stringify(text)}\n${now[surface]}`).toEqual([]);
@@ -121,6 +137,21 @@ describe("hidden text against the frozen 0.1.18 and 0.2.0 rules, seeded", { time
     }
     // Every surface showed text in many rounds, so an empty answer cannot pass.
     for (const count of Object.values(shown)) expect(count).toBeGreaterThan(50);
+  });
+
+  it("hides a vendor token right behind the own credential in every part of a query error", async () => {
+    writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, defaultProfile: "p", profiles: { p: { auth: "token", subscriptions: [SUB], logsToken: { env: "OWN_TOKEN" } } } }), { mode: 0o600 });
+    vi.stubEnv("OWN_TOKEN", OWN);
+    for (const resource of ["ARM", "GRAPH", "LOGS"]) vi.stubEnv(`AZ_AXI_${resource}_TOKEN`, undefined);
+    vi.stubEnv("AZ_AXI_HOSTED", "1");
+    const text = `${OWN}eyJvendor.part.sig`;
+    const body = JSON.stringify({ error: { code: text, message: "outer", innererror: { code: text, message: "visible reason", line: 1, pos: 2, token: text } } });
+    http.fetchMock.mockImplementation(async () => new Response(body, { status: 400 }));
+    const output = await runCommand("logs", ["query", "Heartbeat", "--workspace", SUB]).then(() => "", (error: unknown) => redactText(formatError(error).output));
+    expect(output).toContain("visible reason");
+    expect(output).toContain("diagnostics[1]");
+    expect(output).not.toMatch(/eyJvendor|part\.sig/);
+    expect(output).not.toContain(OWN);
   });
 
   it("replaces overlapping forms in one pass, in time that grows with the text", () => {

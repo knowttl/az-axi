@@ -103,15 +103,17 @@ function assertPlainPath(path: string): void {
 export function buildUrl(options: RequestOptions, profile?: Pick<ResolvedProfile, "hosted">): string {
   const resource = options.resource ?? "arm";
   const host = HOSTS[resource];
+  // 0.1 sent a path read from a file with its line end, which the URL parser drops.
+  const path = profile?.hosted ? options.path.replace(/[\r\n]+$/, "") : options.path;
   // A hosted read keeps every path spelling 0.1 accepted. No check decides on the path of a read.
-  if (!profile?.hosted || !/^(?:GET|HEAD)$/i.test(options.method ?? "GET")) assertPlainPath(options.path);
+  if (!profile?.hosted || !/^(?:GET|HEAD)$/i.test(options.method ?? "GET")) assertPlainPath(path);
   let url: URL;
   try {
-    url = /^[a-z][a-z0-9+.-]*:\/\//i.test(options.path)
-      ? new URL(options.path)
-      : new URL(`https://${host}/${options.path.replace(/^\/+/, "")}`);
+    url = /^[a-z][a-z0-9+.-]*:\/\//i.test(path)
+      ? new URL(path)
+      : new URL(`https://${host}/${path.replace(/^\/+/, "")}`);
   } catch {
-    throw new AxiError(`invalid request path '${options.path}'`, "VALIDATION_ERROR", [
+    throw new AxiError(`invalid request path '${path}'`, "VALIDATION_ERROR", [
       "Pass a path from the host root, for example /subscriptions",
     ]);
   }
@@ -459,8 +461,8 @@ function translateError(ctx: ErrorContext): AxiError {
   // 0.1 read the answer with only the sent credential replaced, and its rules still apply to that text.
   const seenText = ctx.token ? ctx.text.split(ctx.token).join(REDACTED) : ctx.text;
   const seen = readApiError(seenText);
-  const armCode = parsedError.code;
-  const innerCode = parsedError.innerCode;
+  // Only the message has its own hiding below, so a legacy run takes everything else as 0.1 read it.
+  const { code: armCode, innerCode, diagnostics } = secretModeOf(profile) === "legacy" ? seen : parsedError;
   const hide = (text: string, seenAs: string | undefined, limit?: number) =>
     hideErrorText(text, { token: ctx.token, callers: ctx.callerSecrets, seen: seenAs ?? seenText, limit });
   // Hidden before the cut, so no part of a secret is left at the edge.
@@ -522,7 +524,7 @@ function translateError(ctx: ErrorContext): AxiError {
     if (kqlQuery) {
       const syntax = /syntax/i.test(innerCode ?? armCode ?? "");
       return new KqlError(`The server rejected the query (${syntax ? "syntax" : "semantic"} error): ${message || "bad request"}`,
-        parsedError.diagnostics ?? [], [
+        diagnostics ?? [], [
           "Offline KQL parsing does not check tables, columns, workspace functions, permissions or service-specific restrictions; check these and request options, then retry",
           ...codes, trace,
         ]);

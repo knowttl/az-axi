@@ -289,7 +289,8 @@ export function cutReason(text: string, limit: number, end = "", callers: readon
  */
 export function hideErrorText(text: string, options: { token: string; callers?: readonly string[]; limit?: number; seen?: string }): string {
   const { token, callers = [], limit = Infinity, seen } = options;
-  if (secretMode === "legacy") return legacyCut(text, limit, "", rangesOf(text, token), seen);
+  // Where 0.1 did not find the sent credential, as when JSON wrote it with `\/`, it cut the text with the credential still in it.
+  if (secretMode === "legacy") return legacyCut(text, limit, "", seen?.includes(token) ? [] : rangesOf(text, token), seen);
   const own = mergeRanges([...ownRanges(text), ...rangesOf(text, token)]);
   const replaced = mergeRanges([...own, ...callerRanges(mask(text, own), callers), ...callerRanges(text, callers)]);
   const edge = edgeFor(text, replaced, limit);
