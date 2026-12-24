@@ -3,6 +3,27 @@
 All notable changes to az-axi are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.0](https://github.com/knowttl/az-axi/compare/v0.1.18...v0.2.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* A profile with no read/write setting can now write, Graph and Log Analytics api writes no longer need allowWrites: true, management-group and tenant named writes are left to Azure RBAC, and actions that return a secret fail with SECRETS_HIDDEN unless showSecrets: true is set. To keep the old behaviour, allowWrites: false or AZ_AXI_READ_ONLY=1 refuses every write including api writes, a subscriptions list limits named writes to the listed subscriptions, a writeManagementGroups list limits named writes to the listed management groups, and writeTenant: false refuses named tenant-level writes. Artium must set AZ_AXI_HOSTED=1 on every run it hosts before upgrading, because a run without it is no longer treated as hosted.
+
+### Features
+
+* let Azure decide reads and writes, and add one switch for returned secrets ([#160](https://github.com/knowttl/az-axi/issues/160)) ([3f8d345](https://github.com/knowttl/az-axi/commit/3f8d34595044ec8c718310d1fd2fb674c0956489))
+
+
+### Bug Fixes
+
+* leave Codex config.toml untouched when installing hooks ([#159](https://github.com/knowttl/az-axi/issues/159)) ([7a1afa6](https://github.com/knowttl/az-axi/commit/7a1afa6e36dc822ead5239f6a7f7a23a1ff41a1d))
+* let Azure decide Graph, Logs and management-group writes ([#158](https://github.com/knowttl/az-axi/issues/158)) ([63aad91](https://github.com/knowttl/az-axi/commit/63aad9107c2ab8f4b0ab62c38d3aa4fbc9992d35))
+* list only real leaves in top-level help ([#152](https://github.com/knowttl/az-axi/issues/152)) ([eecf1bc](https://github.com/knowttl/az-axi/commit/eecf1bc0ff3ebde76b332b365591c8fa723d2eac))
+* preserve ARM resource IDs and add --no-truncate to graph query ([#142](https://github.com/knowttl/az-axi/issues/142)) ([0fb06b1](https://github.com/knowttl/az-axi/commit/0fb06b15a3d29d3582a87f4b24e162a3f6f0204d))
+* shorten only paths inside the home directory ([#156](https://github.com/knowttl/az-axi/issues/156)) ([7f7f7f6](https://github.com/knowttl/az-axi/commit/7f7f7f60d7f81c073a8090f08138d1b7ba2d918e))
+* show defender alerts get in top-level help ([#155](https://github.com/knowttl/az-axi/issues/155)) ([218e742](https://github.com/knowttl/az-axi/commit/218e7423259f8cf598ae974f86d44bb06b6a3fda))
+
 ## [0.1.18](https://github.com/knowttl/az-axi/compare/v0.1.17...v0.1.18) (2026-12-01)
 
 
