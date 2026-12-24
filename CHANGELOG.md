@@ -3,6 +3,13 @@
 All notable changes to az-axi are documented here.
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [0.2.1](https://github.com/knowttl/az-axi/compare/v0.2.0...v0.2.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* keep the 0.1 rules in hosted runs ([#165](https://github.com/knowttl/az-axi/issues/165)) ([f0d1962](https://github.com/knowttl/az-axi/commit/f0d196256327fa53aa21f57e703c819e27505dc4))
+
 ## [0.2.0](https://github.com/knowttl/az-axi/compare/v0.1.18...v0.2.0) (2026-12-24)
 
 
