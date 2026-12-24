@@ -9,6 +9,7 @@ import {
   type ParsedArgs,
 } from "../lib/args.js";
 import { buildUrl, sendRequest } from "../lib/client.js";
+import { profileAllowsWrites, writeScopeConfigured } from "../lib/config.js";
 import { profileFromArgs } from "../lib/context.js";
 import { diffResource } from "../lib/diff.js";
 import { executeWrite } from "../lib/execute.js";
@@ -54,7 +55,8 @@ function explicitParent(args: ParsedArgs): TagParent {
   const managementGroup = flagText(args, "management-group");
   if (managementGroup !== undefined) {
     const profile = profileFromArgs(args);
-    if (profile.hosted && !profile.writeManagementGroups?.length) {
+    const limited = !profileAllowsWrites(profile) || writeScopeConfigured(profile);
+    if (profile.hosted && limited && !profile.writeManagementGroups?.length) {
       throw new AxiError("tag updates require one subscription, not a management group", "VALIDATION_ERROR", ["Pass --subscription <id>"]);
     }
     if (flagList(args, "subscription") !== undefined) {

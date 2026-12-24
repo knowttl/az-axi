@@ -360,9 +360,36 @@ describe("hosted by Artium without a setting: the 0.1 rules", () => {
         expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
       );
     }
-    expect(() => enforceGates(hosted({ allowWrites: true }), request("arm", "PATCH", RG), "write")).toThrowError(
-      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
-    );
+  });
+
+  const TARGETS = { subscription: RG, encoded: `/subscriptions/%30${SUB.slice(1)}/resourceGroups/rg-demo`, managementGroup: "/providers/Microsoft.Management/managementGroups/mg-demo", tenant: "/providers/Microsoft.Authorization/elevateAccess" };
+  const allowed = (settings: Partial<ResolvedProfile>) => Object.entries(TARGETS).filter(([, path]) => {
+    try { return enforceGates(hosted({ allowWrites: true, ...settings }), request("arm", "PUT", path), "write", { execute: true }); }
+    catch (error) { expect(error).toMatchObject({ code: "SUBSCRIPTION_NOT_WRITABLE" }); return false; }
+  }).map(([name]) => name);
+
+  it("lets Azure decide the scope of named writes when the profile sets none of the three", () => {
+    expect(allowed({})).toEqual(["subscription", "encoded", "managementGroup", "tenant"]);
+    expect(allowed({ subscriptions: [OTHER_SUB], managementGroup: "mg-other" })).toEqual(["subscription", "encoded", "managementGroup", "tenant"]);
+  });
+
+  it.each<[string, Partial<ResolvedProfile>, string[]]>([
+    ["subscriptions", { writeSubscriptions: [SUB] }, ["subscription"]],
+    ["other subscriptions", { writeSubscriptions: [OTHER_SUB] }, []],
+    ["other subscriptions than the --subscription flag", { writeSubscriptions: [OTHER_SUB], subscriptions: [SUB] }, []],
+    ["an empty subscriptions list", { writeSubscriptions: [] }, []],
+    ["writeManagementGroups", { writeManagementGroups: ["mg-demo"] }, ["managementGroup"]],
+    ["an empty writeManagementGroups list", { writeManagementGroups: [] }, []],
+    ["writeTenant: true", { writeTenant: true }, ["tenant"]],
+    ["writeTenant: false", { writeTenant: false }, []],
+  ])("keeps the 0.1 rule for all three once the profile sets %s", (_name, settings, names) => {
+    expect(allowed(settings)).toEqual(names);
+  });
+
+  it("refuses an ambiguous path without a write scope too", () => {
+    for (const path of [`${RG}/../x`, `${RG}//x`, `${RG}/a%2Fb`, `/subscriptions/%2530${SUB.slice(1)}/resourceGroups/rg-demo`]) {
+      expect(() => enforceGates(hosted({ allowWrites: true }), request("arm", "PUT", path), "write")).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    }
   });
 
   it("sends ARM api writes without allowWrites and never writes to Graph or Log Analytics", () => {

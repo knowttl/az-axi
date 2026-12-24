@@ -63,7 +63,7 @@ export interface ResolvedProfile extends Profile {
    * profile BEFORE any --subscription flag override, so a flag can never widen them.
    */
   writeSubscriptions?: string[];
-  /** Run by Artium: settings Artium leaves out keep the rules of az-axi 0.1. */
+  /** Run by Artium: settings Artium leaves out keep the rules of az-axi 0.1, except an absent write scope. */
   hosted?: true;
 }
 
@@ -218,7 +218,7 @@ function fromEntry(
   );
 }
 
-/** `$AZ_AXI_HOSTED`, which Artium sets on every run it hosts, keeps the 0.1 rules while a setting is absent. */
+/** `$AZ_AXI_HOSTED`, which Artium sets on every run it hosts, keeps the 0.1 rules while a setting is absent, except for the write scope. */
 export function hostedByArtium(): boolean {
   return booleanEnvironment("AZ_AXI_HOSTED", true) === true;
 }
@@ -263,7 +263,7 @@ export function validateProfile(name: string, profile: Profile): void {
     (profile.allowWrites !== undefined && typeof profile.allowWrites !== "boolean") ||
     (profile.writeManagementGroups !== undefined && (!isStringArray(profile.writeManagementGroups) || profile.writeManagementGroups.some((name) => !MANAGEMENT_GROUP_NAME.test(name)))) ||
     (profile.writeTenant !== undefined && typeof profile.writeTenant !== "boolean") ||
-    (hostedByArtium() && profile.allowWrites === true && !profile.subscriptions?.length && !profile.writeManagementGroups?.length && profile.writeTenant !== true)
+    (hostedByArtium() && profile.allowWrites === true && writeScopeConfigured({ ...profile, writeSubscriptions: profile.subscriptions }) && !profile.subscriptions?.length && !profile.writeManagementGroups?.length && profile.writeTenant !== true)
   ) {
     fail("has an invalid write configuration", "see README.md#writes");
   }
@@ -318,14 +318,28 @@ export function profileAllowsWrites(settings: Pick<WriteSettings, "allowWrites" 
 }
 
 /**
+ * Whether the profile itself sets a write scope, also an empty or closed one. A `--subscription` flag, which
+ * changes `subscriptions` only, and `managementGroup` are read scopes and do not count.
+ */
+export function writeScopeConfigured(settings: Pick<WriteSettings, "writeSubscriptions" | "writeManagementGroups" | "writeTenant">): boolean {
+  return settings.writeSubscriptions !== undefined || settings.writeManagementGroups !== undefined || settings.writeTenant !== undefined;
+}
+
+/** The subscriptions named writes may target, or `(any)` when no setting of the profile limits them. */
+export function writeSubscriptionsOf(settings: WriteSettings): string[] | "(any)" {
+  if (!profileAllowsWrites(settings)) return [];
+  return settings.writeSubscriptions ?? (settings.hosted && writeScopeConfigured(settings) ? [] : "(any)");
+}
+
+/**
  * Effective write status. Pass the subscriptions from the profile itself
  * (`writeSubscriptions` on a resolved profile), never an overridden read scope.
  */
 export function writeStatus(settings: WriteSettings): WriteStatus {
   if (readOnlyForced()) return { enabled: false, label: "disabled (AZ_AXI_READ_ONLY)" };
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  if (settings.hosted) {
-    if (settings.allowWrites !== true) return { enabled: false, label: "disabled (default)" };
+  if (settings.hosted && settings.allowWrites !== true) return { enabled: false, label: "disabled (default)" };
+  if (settings.hosted && writeScopeConfigured(settings)) {
     const parts = [
       ...(settings.writeSubscriptions?.length ? [plural(settings.writeSubscriptions.length, "subscription", "subscriptions")] : []),
       ...(settings.writeManagementGroups?.length ? [plural(settings.writeManagementGroups.length, "management group", "management groups")] : []),

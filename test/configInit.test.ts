@@ -79,6 +79,26 @@ describe("config init", () => {
     const result = await run(["init", "--name", "work", "--subscription", SUB_A]);
     expect(read().profiles.work).toEqual({ auth: "az", subscriptions: [SUB_A], ...settings });
     expect(result.writes).toBe("disabled (allowWrites: false)");
+    expect(result).not.toHaveProperty("droppedWriteScope");
+  });
+
+  it.each([
+    ["", undefined, "ENABLED (Azure decides)"],
+    ["", false, "disabled (allowWrites: false)"],
+    ["1", undefined, "disabled (default)"],
+    ["1", false, "disabled (default)"],
+  ])("prints a stored subscriptions list that a rerun removes, with AZ_AXI_HOSTED=%j and allowWrites %j", async (hosted, allowWrites, writes) => {
+    process.env.AZ_AXI_HOSTED = hosted;
+    for (const subscriptions of [[SUB_A], []]) {
+      writeFileSync(path, JSON.stringify({ version: 1, profiles: { work: { auth: "az", allowWrites, subscriptions } } }));
+      const result = await run(["init", "--name", "work"]);
+      expect(result).toMatchObject({ writes, droppedWriteScope: { subscriptions } });
+      expect(result.help).toContainEqual(expect.stringContaining("--subscription <id>"));
+      expect(read().profiles.work).not.toHaveProperty("subscriptions");
+      const again = await run(["init", "--name", "work"]);
+      expect(again).not.toHaveProperty("droppedWriteScope");
+      expect(again.help).toHaveLength(2);
+    }
   });
 
   it("keeps other profiles untouched", async () => {
@@ -174,11 +194,24 @@ describe("config list and init in a hosted run", () => {
 
   it("prints the 0.1 write labels", async () => {
     process.env.AZ_AXI_HOSTED = "1";
-    write({ plain: { auth: "az" }, off: { auth: "az", allowWrites: false }, on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] } });
+    write({ plain: { auth: "az" }, off: { auth: "az", allowWrites: false }, on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] }, open: { auth: "az", allowWrites: true } });
     const listed = await run(["list"]) as { profiles: { name: string; writes: string }[] };
     expect(Object.fromEntries(listed.profiles.map((row) => [row.name, row.writes])))
-      .toEqual({ plain: "disabled (default)", off: "disabled (default)", on: "ENABLED for 1 subscription" });
+      .toEqual({ plain: "disabled (default)", off: "disabled (default)", on: "ENABLED for 1 subscription", open: "ENABLED (Azure decides)" });
     expect(await run(["init", "--name", "fresh", "--auth", "az"])).toMatchObject({ writes: "disabled (default)" });
+  });
+
+  it("refuses a rerun that would drop the last write scope and keep allowWrites: true", async () => {
+    process.env.AZ_AXI_HOSTED = "1";
+    write({ on: { auth: "az", allowWrites: true, subscriptions: [SUB_A] }, open: { auth: "az", allowWrites: true } });
+    const before = read();
+    await expect(run(["init", "--name", "on", "--auth", "az"])).rejects.toMatchObject({
+      code: "CONFIG_INVALID", message: "profile 'on': this rerun drops the write scope and keeps allowWrites: true",
+      suggestions: ["Pass --subscription <id> to keep a write scope", "see README.md#writes"],
+    });
+    expect(read()).toEqual(before);
+    expect(await run(["init", "--name", "on", "--auth", "az", "--subscription", SUB_A])).toMatchObject({ writes: "ENABLED for 1 subscription" });
+    expect(await run(["init", "--name", "open", "--auth", "az"])).toMatchObject({ writes: "ENABLED (Azure decides)" });
   });
 
   it("refuses allowWrites: true with an empty subscriptions list, as 0.1 did", async () => {

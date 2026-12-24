@@ -6,6 +6,7 @@ import {
   configPath,
   loadConfig,
   saveConfig,
+  writeScopeConfigured,
   writeStatus,
   hostedByArtium,
   type AuthMode,
@@ -124,6 +125,16 @@ function initProfile(args: ReturnType<typeof parseArgs>, explicit: string | unde
   for (const key of ["allowWrites", "writeManagementGroups", "writeTenant", "showSecrets"] as const) {
     if (previous?.[key] !== undefined) Object.assign(profile, { [key]: previous[key] });
   }
+  // Dropping the last write scope would leave a hosted profile's kept allowWrites: true without a limit.
+  if (hostedByArtium() && previous && profile.allowWrites === true && !writeScopeConfigured({ ...profile, writeSubscriptions: profile.subscriptions }) &&
+      writeScopeConfigured({ ...previous, writeSubscriptions: previous.subscriptions })) {
+    throw new AxiError(`profile '${name}': this rerun drops the write scope and keeps allowWrites: true`, "CONFIG_INVALID", [
+      "Pass --subscription <id> to keep a write scope",
+      "see README.md#writes",
+    ]);
+  }
+  // The other write scope settings are copied above, so a rerun can only drop this one.
+  const dropped = profile.subscriptions ? undefined : previous?.subscriptions;
   config.profiles[name] = profile;
   const makeDefault = flagBool(args, "default") || !config.defaultProfile;
   if (makeDefault) config.defaultProfile = name;
@@ -135,7 +146,12 @@ function initProfile(args: ReturnType<typeof parseArgs>, explicit: string | unde
     auth,
     default: makeDefault,
     writes: writeStatus({ ...profile, writeSubscriptions: profile.subscriptions, ...(hostedByArtium() ? { hosted: true } : {}) }).label,
-    help: ["Run `az-axi doctor` to verify the profile", "Run `az-axi sub list` to see visible subscriptions"],
+    ...(dropped ? { droppedWriteScope: { subscriptions: dropped } } : {}),
+    help: [
+      ...(dropped ? ["This rerun removed the stored subscriptions list, the default read scope and a limit on named writes. Rerun with --subscription <id> to set it again"] : []),
+      "Run `az-axi doctor` to verify the profile",
+      "Run `az-axi sub list` to see visible subscriptions",
+    ],
   };
 }
 

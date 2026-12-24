@@ -1,5 +1,5 @@
 import { AxiError } from "axi-sdk-js";
-import { profileAllowsWrites, readOnlyForced, secretsShown, type ResolvedProfile } from "./config.js";
+import { profileAllowsWrites, readOnlyForced, secretsShown, writeScopeConfigured, type ResolvedProfile } from "./config.js";
 import { DESTRUCTIVE_ACTIONS, onlyReads, type RequestClass, type RequestInspection, type RequestShape } from "./policy.js";
 import { SHOW_SECRETS_HINT } from "./redact.js";
 import { canonicalSegments } from "./requestPath.js";
@@ -135,16 +135,17 @@ export function assertCredentialAllowed(profile: ResolvedProfile, request: Reque
 }
 
 /**
- * A scope list restricts named writes only when present. A hosted profile keeps the 0.1 lists, where
- * absent names nothing and the path must spell the subscription without percent-encoding.
+ * A scope list restricts named writes only when present. A hosted profile that sets any of them keeps the 0.1
+ * lists, where absent names nothing and the path must spell the subscription without percent-encoding.
  */
 function writeScopeAllowed(profile: ResolvedProfile, path: string, subscription: string | undefined, managementGroup: string | undefined): boolean {
+  const legacy = profile.hosted && writeScopeConfigured(profile);
   const names = (list: readonly string[] | undefined, value: string) =>
-    list === undefined ? !profile.hosted : list.some((item) => item.toLowerCase() === value);
-  if (profile.hosted && subscription !== undefined && !`${barePath(path).toLowerCase()}/`.startsWith(`/subscriptions/${subscription}/`)) return false;
+    list === undefined ? !legacy : list.some((item) => item.toLowerCase() === value);
+  if (legacy && subscription !== undefined && !`${barePath(path).toLowerCase()}/`.startsWith(`/subscriptions/${subscription}/`)) return false;
   if (subscription !== undefined) return names(profile.writeSubscriptions, subscription);
   if (managementGroup !== undefined) return names(profile.writeManagementGroups, managementGroup);
-  return profile.hosted ? profile.writeTenant === true : profile.writeTenant !== false;
+  return legacy ? profile.writeTenant === true : profile.writeTenant !== false;
 }
 
 /**

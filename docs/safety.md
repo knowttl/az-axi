@@ -100,6 +100,9 @@ Find the file with `az-axi config path`.
 Changing these settings requires a profile edit outside az-axi.
 The scope lists `subscriptions`, `writeManagementGroups` and `writeTenant: false` are optional extra restrictions for named writes.
 A list that is absent restricts nothing, and a list that is present keeps its meaning, so an empty `writeManagementGroups` refuses every management group.
+Rerunning `config init` for a stored profile without `--subscription` removes its `subscriptions` list, the default read scope and a limit on named writes.
+The answer then shows the removed list as `droppedWriteScope`.
+`config init` keeps `allowWrites`, `writeManagementGroups` and `writeTenant`.
 Removing access in Azure RBAC is the recommended way to narrow what a profile can change.
 For direct requests to ARM, Graph and Log Analytics, see [REST passthrough writes](#rest-passthrough-writes).
 Named writes target ARM.
@@ -143,10 +146,16 @@ Artium sets `AZ_AXI_HOSTED=1` on every run it hosts, and that variable is the on
 An empty `AZ_AXI_HOSTED` or `AZ_AXI_SHOW_SECRETS` is unset, and an invalid one fails every command except `--help` and `--version`, also one that uses a file profile.
 A hosted run prints the 0.1 help wherever the new text would not hold there.
 A profile's name does not make it hosted, and the marker applies to file, environment and implicit profiles alike.
-In a hosted run a setting that is absent keeps the 0.1 rules.
-Named writes need `allowWrites: true` and a scope the profile names, and `allowWrites: true` without any scope fails with `CONFIG_INVALID`.
+In a hosted run a setting that is absent keeps the 0.1 rules, except for the write scope as described next.
+Named writes need `allowWrites: true`.
+When `subscriptions`, `writeManagementGroups` and `writeTenant` are all absent, Azure decides which scopes a named write may target.
+As soon as one of the three is present, named writes need a scope the profile names, an absent one names nothing, and `allowWrites: true` with only empty lists or `writeTenant: false` fails with `CONFIG_INVALID`.
+`managementGroup`, `--subscription` and `--management-group` narrow what a run reads and never count as a write scope.
+`config init` refuses to drop the last write scope of a profile that keeps `allowWrites: true`.
+While writes are off it removes the list as elsewhere, and turning writes on later then leaves the scope to Azure.
 Graph and Log Analytics are only read, whatever `allowWrites` says, so every other request to them, `$batch` included, is refused with `READ_ONLY`, and ARM `api` writes are sent as before.
-`tag update --management-group` is refused until the profile names a management group in `writeManagementGroups`, and the subscription in the path of a named write must be spelled without percent-encoding.
+For a profile with a write scope, `tag update --management-group` is refused until the profile names a management group in `writeManagementGroups`, and the subscription in the path of a named write must be spelled without percent-encoding.
+Without `allowWrites: true` it is refused too.
 `--no-truncate` is not a flag of a hosted run, and an ARM resource ID in a Resource Graph cell is cut like any other text.
 A read is sent with every path spelling 0.1 sent.
 A write or a query POST, which 0.1 also sent with any spelling, needs the plain path, and these spellings are refused as elsewhere:
@@ -163,7 +172,7 @@ A line end behind the whole path, as a file with Windows line ends gives it, is 
 `tag update` refuses the same spellings in `--resource-id`, with one slash at the end still allowed, and the other named writes refuse a control character in a name, both in the preview too.
 While `showSecrets` is absent, every request that sets or returns a credential is refused with `READ_ONLY`, and answers, raw text included, are printed as 0.1 printed them, without the `secretsHidden` line, apart from the tool's own credential, which is always hidden.
 A write refused with 401 or 403 then keeps the 0.1 message, which gives no reason from Azure for a rejected credential.
-`config list`, `config init` and `doctor` show the 0.1 write labels.
+`config list`, `config init` and `doctor` show the 0.1 write labels, and `ENABLED (Azure decides)` for a profile that writes without a scope.
 `showSecrets: false` hides secret values with the rules above, and `showSecrets: true` shows them.
 
 #### Request classification
