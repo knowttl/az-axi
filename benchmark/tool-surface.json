@@ -17,13 +17,13 @@
     "monitor": 2347,
     "group": 191,
     "resource": 340,
-    "tag": 472,
+    "tag": 482,
     "rg": 239,
     "rbac": 208,
     "activity": 172,
     "defender": 262,
-    "security": 1113,
-    "sentinel": 2909,
+    "security": 1126,
+    "sentinel": 2935,
     "exposure": 457,
     "logs": 343,
     "api": 576,
@@ -41,5 +41,5 @@
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 20138
+  "helpTotal": 20187
 }
