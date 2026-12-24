@@ -173,9 +173,9 @@ describe("built api passthrough writes, offline only", () => {
 describe("built CLI switches and hosted help, offline only", () => {
   it("prints the 0.1 help in a hosted run wherever the new text would not hold there", () => {
     const hosted = run(["--help"], { hosted: true }).stdout;
-    expect(hosted).toContain("Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.");
+    expect(hosted).toContain("Named commands read by default and gate their writes; api sends ARM writes directly. $AZ_AXI_READ_ONLY=1 refuses every write.");
     expect(hosted).not.toContain("Secret values Azure returns are hidden");
-    expect(run(["api", "--help"], { hosted: true }).stdout).toContain("Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.");
+    expect(run(["api", "--help"], { hosted: true }).stdout).toContain("Credential-returning actions and graph or logs writes are always refused.");
     expect(run(["--help"]).stdout).toContain("Reads and writes follow the identity's Azure access.");
   });
 
@@ -254,13 +254,11 @@ describe("built CLI hosted by Artium with no read/write or secrets setting, offl
     const tag = hosted(["tag", "update", "-s", SUB, "--resource-id", TARGET, "--operation", "merge", "--tags", "env=prod", "--execute"]);
     expect(tag.stdout).toContain("code: WRITES_DISABLED");
     for (const [path, resource] of [["/v1.0/users/user1", "graph"], ["/v1/workspaces/w1", "logs"]]) {
-      expect(hosted(["api", "PATCH", path, "--resource", resource, "--body", "{}"]).stdout).toContain("code: WRITES_DISABLED");
+      expect(hosted(["api", "PATCH", path, "--resource", resource, "--body", "{}"]).stdout).toContain(`blocked: PATCH requests to ${resource} are not supported`);
     }
-    for (const argv of [["POST", LIST_KEYS, "--api-version", "1"], ["POST", "/v1.0/applications/app1/addKey", "--resource", "graph", "--body", "{}"]]) {
-      const refused = hosted(["api", ...argv]);
-      expect(refused.stdout).toContain("code: READ_ONLY");
-      expect(refused.stdout).toContain("creates or returns credentials");
-    }
+    const refused = hosted(["api", "POST", LIST_KEYS, "--api-version", "1"]);
+    expect(refused.stdout).toContain("code: READ_ONLY");
+    expect(refused.stdout).toContain("creates or returns credentials");
     expect(requests()).toEqual([]);
     const arm = hosted(["api", "PATCH", TARGET, "--api-version", "1", "--body", JSON.stringify(BODY)]);
     expect(arm.status, arm.stdout + arm.stderr).toBe(0);
@@ -273,7 +271,7 @@ describe("built CLI hosted by Artium with no read/write or secrets setting, offl
 
   it("keeps the 0.1 rules for an environment profile: Graph and Log Analytics writes refused, ARM api writes sent", () => {
     for (const [path, resource] of [["/v1.0/users/user1", "graph"], ["/v1/workspaces/w1", "logs"]]) {
-      expect(run(["api", "PATCH", path, "--resource", resource, "--body", "{}"], { hosted: true, envProfile: true }).stdout).toContain("code: WRITES_DISABLED");
+      expect(run(["api", "PATCH", path, "--resource", resource, "--body", "{}"], { hosted: true, envProfile: true }).stdout).toContain(`blocked: PATCH requests to ${resource} are not supported`);
     }
     expect(requests()).toEqual([]);
     const arm = run(["api", "PATCH", TARGET, "--api-version", "1", "--body", JSON.stringify(BODY)], { hosted: true, envProfile: true });

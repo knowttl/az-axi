@@ -1,26 +1,21 @@
-import { cutBeforeMark, hideBeforeCut, printedLength } from "./redact.js";
+import { cutAt, cutRawText, cutValue, type Cut } from "./redact.js";
 export const DEFAULT_TRUNCATE = 1200;
 
-export interface Truncated {
-  text: string;
-  truncated: boolean;
-  total: number;
-}
+const truncatedEnd = (total: number): string => `\n... (truncated, ${total} chars total)`;
 
 /** Text over the limit has its secrets hidden before it is cut. */
-export function truncate(value: string, limit = DEFAULT_TRUNCATE): Truncated {
-  return cutHidden(value.length > limit ? hideBeforeCut(value) : value, limit);
+export function truncate(value: string, limit = DEFAULT_TRUNCATE): Cut {
+  return cutValue(value, limit, truncatedEnd);
 }
 
 /** Cuts text whose secrets are hidden already. */
-export function cutHidden(value: string, limit = DEFAULT_TRUNCATE): Truncated {
-  const total = printedLength(value);
-  if (total <= limit) return { text: value, truncated: false, total };
-  return {
-    text: `${value.slice(0, cutBeforeMark(value, limit))}\n... (truncated, ${total} chars total)`,
-    truncated: true,
-    total,
-  };
+export function cutHidden(value: string, limit = DEFAULT_TRUNCATE): Cut {
+  return cutAt(value, limit, truncatedEnd);
+}
+
+/** Raw answer text, hidden as hideRawText does. */
+export function truncateRaw(value: string, limit = DEFAULT_TRUNCATE): Cut {
+  return cutRawText(value, limit, truncatedEnd);
 }
 
 /** Azure DevOps stores work item descriptions and PR bodies as HTML. */

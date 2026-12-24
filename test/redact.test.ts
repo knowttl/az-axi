@@ -296,11 +296,11 @@ describe("redact", () => {
     ].join("\n"));
   });
 
-  it("keeps raw text as 0.1 printed it in a legacy run and with secrets shown, apart from the tool's own token", () => {
+  it("prints raw text as 0.1 did in a legacy run and with secrets shown, apart from the tool's own token", () => {
     registerSecret("own-raw-token-value");
     for (const mode of ["legacy", "shown"] as const) {
       setSecretMode(mode);
-      expect(hideRawText('{"password":"p"} own-raw-token-value')).toBe(`{"password":"p"} ${REDACTED}`);
+      expect(redact(hideRawText('{"password":"p"} own-raw-token-value'))).toBe(`{"password":"p"} ${REDACTED}`);
     }
     setSecretMode("hidden");
   });

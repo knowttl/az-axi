@@ -260,6 +260,14 @@ function ordinaryClass(resource: Resource, verb: string, s: string[], last: stri
   return "write";
 }
 
+/** GET, HEAD and the reviewed query POSTs, whatever the body holds. */
+export function onlyReads({ resource, method, path }: RequestShape): boolean {
+  const verb = method.toUpperCase();
+  if (verb === "GET" || verb === "HEAD") return true;
+  const s = segmentsOf(path);
+  return ordinaryClass(resource, verb, s, actionName(s.at(-1) ?? "")) === "query";
+}
+
 const SEVERITY: readonly RequestInspection["cls"][] = ["read", "query", "write", "destructive"];
 const BATCH_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 

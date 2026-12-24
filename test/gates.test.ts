@@ -1,7 +1,7 @@
 // Gate order (PLAN.md Section 6.13.2). The dry-run and execute flows that run
 // after the gates pass are covered in test/dryRun.test.ts.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { assertCredentialAllowed, assertPassthroughWriteAllowed, enforceGates, subscriptionOfPath, targetResourceName } from "../src/lib/gates.js";
+import { assertCredentialAllowed, assertHostedResource, assertPassthroughWriteAllowed, enforceGates, subscriptionOfPath, targetResourceName } from "../src/lib/gates.js";
 import type { ResolvedProfile } from "../src/lib/config.js";
 import type { Resource } from "../src/lib/config.js";
 
@@ -343,6 +343,15 @@ describe("hosted by Artium without a setting: the 0.1 rules", () => {
     );
   });
 
+  it("needs the subscription of a named write spelled without percent-encoding", () => {
+    const encoded = `/subscriptions/%30${SUB.slice(1)}/resourceGroups/rg-demo`;
+    const writes = { allowWrites: true, writeSubscriptions: [SUB] };
+    expect(() => enforceGates(hosted(writes), request("arm", "PATCH", encoded), "write", { execute: true })).toThrowError(
+      expect.objectContaining({ code: "SUBSCRIPTION_NOT_WRITABLE" }),
+    );
+    expect(enforceGates({ ...hosted(writes), hosted: undefined }, request("arm", "PATCH", encoded), "write", { execute: true })).toBe(true);
+  });
+
   it("limits named writes to the scopes the profile names, where a missing list names nothing", () => {
     const writes = hosted({ allowWrites: true, writeSubscriptions: [SUB] });
     expect(enforceGates(writes, request("arm", "PATCH", RG), "write", { execute: true })).toBe(true);
@@ -356,14 +365,17 @@ describe("hosted by Artium without a setting: the 0.1 rules", () => {
     );
   });
 
-  it("sends ARM api writes without allowWrites and needs allowWrites: true for Graph and Log Analytics", () => {
+  it("sends ARM api writes without allowWrites and never writes to Graph or Log Analytics", () => {
     expect(() => assertPassthroughWriteAllowed(hosted(), request("arm", "PATCH", RG))).not.toThrow();
     expect(() => assertPassthroughWriteAllowed(hosted({ allowWrites: false }), request("arm", "PATCH", RG))).not.toThrow();
     for (const resource of ["graph", "logs"] as const) {
-      expect(() => assertPassthroughWriteAllowed(hosted(), request(resource, "PATCH", "/x"))).toThrowError(
-        expect.objectContaining({ code: "WRITES_DISABLED" }),
-      );
-      expect(() => assertPassthroughWriteAllowed(hosted({ allowWrites: true }), request(resource, "PATCH", "/x"))).not.toThrow();
+      for (const [method, path] of [["PATCH", "/x"], ["POST", "/v1.0/$batch"], ["DELETE", "/x"]] as const) {
+        expect(() => assertHostedResource(hosted({ allowWrites: true }), request(resource, method, path))).toThrowError(
+          expect.objectContaining({ code: "READ_ONLY", message: `blocked: ${method} requests to ${resource} are not supported` }),
+        );
+        expect(() => assertHostedResource({ ...hosted({ allowWrites: true }), hosted: undefined }, request(resource, method, path))).not.toThrow();
+      }
+      expect(() => assertHostedResource(hosted(), request(resource, "GET", "/x//%2e%2e"))).not.toThrow();
     }
   });
 

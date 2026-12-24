@@ -18,6 +18,8 @@ import { KEYVAULT_HELP, keyvaultLeafHelp } from "./keyvaultHelp.js";
 // A hosted run prints the 0.1 help wherever the new text would not hold there. An invalid
 // AZ_AXI_HOSTED fails when the command starts, so help never decides on it.
 const HOSTED = (() => { try { return hostedByArtium(); } catch { return false; } })();
+// Errors before a profile is selected follow the same rules as the run.
+if (HOSTED) setSecretMode("legacy");
 const hostedText = (main: string, current: string): string => (HOSTED ? main : current);
 const hostedOnly = <T>(main: T[], current: T[]): T[] => (HOSTED ? main : current);
 
@@ -89,7 +91,7 @@ export const COMMAND_LEAVES = [
   { path: "resource list", effect: "read", capability: "native", flags: { ...NATIVE_LIST_FLAGS, "resource-group": "value", name: "value", "resource-type": "value" } },
   { path: "resource show", effect: "read", capability: "native", flags: { ids: "value", name: "value", "resource-group": "value", "resource-type": "value", "api-version": "value" } },
   { path: "tag update", effect: "write", capability: "native", flags: TAG_UPDATE_FLAGS },
-  { path: "graph query", handlerPath: "rg query", aliases: ["rg query"], effect: "read", capability: "native", positionalInput: true, flags: { "skip-token": "value", file: "value", "no-truncate": "boolean" }, canonicalFlags: { "graph-query": "value", subscriptions: "list", "management-groups": "list" }, canonicalFlagAliases: { first: "limit" }, handlerFlags: { "management-groups": "list" } },
+  { path: "graph query", handlerPath: "rg query", aliases: ["rg query"], effect: "read", capability: "native", positionalInput: true, flags: { "skip-token": "value", file: "value", ...(HOSTED ? {} : { "no-truncate": "boolean" } as const) }, canonicalFlags: { "graph-query": "value", subscriptions: "list", "management-groups": "list" }, canonicalFlagAliases: { first: "limit" }, handlerFlags: { "management-groups": "list" } },
   { path: "rbac list", effect: "read", capability: "native", aliases: ["role assignment list"], aliasFlags: { assignee: "principal" }, flags: { ...NATIVE_LIST_FLAGS, principal: "value", role: "value", scope: "value", privileged: "boolean", "show-query": "boolean" } },
   { path: "activity list", effect: "read", capability: "native", aliases: ["monitor activity-log list"], aliasFlags: { offset: "since" }, flags: { ...NATIVE_LIST_FLAGS, since: "value", caller: "value", "resource-group": "value", status: "value", operation: "value" } },
   { path: "defender alerts", effect: "read", capability: "native", aliases: ["security alert list"], flags: { ...NATIVE_LIST_FLAGS, severity: "list", status: "value", since: "value" } },
@@ -386,12 +388,12 @@ export const SENTINEL_COMMENT_HELP = [
 ].join("\n");
 
 export const TAG_UPDATE_HELP = [
-  "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]",
-  "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted. --management-group instead names one management group.",
-  "--resource-id takes one exact ARM ID: a resource or resource group in that subscription, or the management group itself or a scope under it. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.",
+  hostedText("az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]"),
+  hostedText("--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted.", "--subscription / -s requires a single explicit subscription ID; names and implicit env/profile scope are not accepted. --management-group instead names one management group."),
+  hostedText("--resource-id takes one exact ARM ID for a resource or resource group in that subscription. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused.", "--resource-id takes one exact ARM ID: a resource or resource group in that subscription, or the management group itself or a scope under it. Subscription-only IDs, the tags wrapper, query strings and other scopes are refused."),
   "--operation merge adds the named tags or overwrites their values; --operation delete removes the named tags. replace is refused: it rewrites the whole tag set.",
   "--tags takes individual k=v arguments after one flag or repeated flags; values retain commas, spaces and additional equals signs. Names are case-insensitive and conflicting values for one name are refused. Delete matches by name; supplied values are ignored and sent as null. Merge values containing ***redacted*** and delete values equal to ***redacted*** are refused: re-supply the real value instead of pasting a redacted hint.",
-  "Writes require the existing profile permission and a write scope the profile names. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).",
+  hostedText("Writes require the existing profile permission and subscription allowlist. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01).", "Writes require the existing profile permission and a write scope the profile names. Default: dry run with the tag-map diff against the current tags; --execute sends one PATCH .../providers/Microsoft.Resources/tags/default with {operation, properties:{tags}} (api-version 2021-04-01)."),
   "Nothing to change: no-op. Merge on untagged scope previews creation; delete on missing tags is a no-op.",
   "--if-match pins a reviewed ETag; without it execution uses the fresh re-read ETag when the service returns one. The Tags API documents no ETag guarantee.",
   "--timeout defaults to 600 seconds; --no-wait defaults to false. The shared write log and approval hook apply.",
@@ -411,7 +413,7 @@ const LEAF_HELP: Record<string, string> = {
   "group show": "Requires --name / -n and exactly one selected subscription (ID or unambiguous name).\nDefault: name, id, location, state; --full returns the complete ARM resource group.\nExamples: az-axi group show -n <group> -s <subscription>; az-axi group show -n <group> --full",
   "resource list": "Lists live ARM resources in selected subscriptions (flags, environment, profile, else all accessible). Subscription names resolve to IDs. Management-group scope is unsupported.\n--resource-group / -g scopes the list; --name / -n and --resource-type filter exact matches.\n--limit defaults to 50; --full shows complete metadata and all fetched rows; --fields selects metadata fields. Lists follow the shared fetch budget (up to 100 pages and the row budget per subscription); incomplete counts are disclosed as lower bounds.\nExamples: az-axi resource list -g <group>; az-axi resource list --resource-type Microsoft.Compute/virtualMachines",
   "resource show": "Requires exactly one --ids <ARM-id>, or --name / -n plus --resource-group / -g and --resource-type <namespace/type> in exactly one selected subscription.\n--api-version overrides provider metadata version discovery (newest stable version). --ids cannot be combined with name/group/type selectors.\nDefault: name, id, type, location. --full expands only the ARM envelope: id, name, type, kind, location, tags, sku, identity type, provisioningState. --fields selects only these envelope fields; properties and nested field paths are rejected. Provider properties are never returned.\nUse typed commands or az-axi api for provider details; api retains its existing redaction. Credential-bearing configuration, secret/key child resources and actions are refused before fetching.\nExamples: az-axi resource show --ids <ARM-id>; az-axi resource show -n <name> -g <group> --resource-type Microsoft.Compute/virtualMachines --full",
-  "graph query": 'az-axi graph query --graph-query <kql> | -q <kql> | --file <path> | piped stdin\n--subscriptions a b (or -s a b) selects subscriptions; --management-groups a b selects management groups. Explicit scope families are mutually exclusive.\n--first aliases --limit (default 50, maximum 1000); --no-truncate keeps full cell values without changing --limit; --full requests a 1000-row page and expands cells, as on rg query. --skip-token continues a page.\nScope: explicit flags, then profile managementGroup, then profile subscriptions, else all accessible subscriptions. Azure CLI defaults to all accessible subscriptions.\n--skip and --allow-partial-scopes are unsupported and rejected; use --skip-token for paging. --query (JMESPath) is unsupported.\nOutput: unchanged rg query TOON, including legacy pagination hints. String and compact JSON cells truncate at 200 chars (ARM resource IDs are not truncated) unless --no-truncate or --full.\nExamples: az-axi graph query -q Resources --first 5; az-axi graph query --file query.kql --subscriptions <id>',
+  "graph query": hostedText('az-axi graph query --graph-query <kql> | -q <kql> | --file <path> | piped stdin\n--subscriptions a b (or -s a b) selects subscriptions; --management-groups a b selects management groups. Explicit scope families are mutually exclusive.\n--first aliases --limit (default 50, maximum 1000); --full requests a 1000-row page, as on rg query. --skip-token continues a page.\nScope: explicit flags, then profile managementGroup, then profile subscriptions, else all accessible subscriptions. Azure CLI defaults to all accessible subscriptions.\n--skip and --allow-partial-scopes are unsupported and rejected; use --skip-token for paging. --query (JMESPath) is unsupported.\nOutput: unchanged rg query TOON, including legacy pagination hints.\nExamples: az-axi graph query -q Resources --first 5; az-axi graph query --file query.kql --subscriptions <id>', 'az-axi graph query --graph-query <kql> | -q <kql> | --file <path> | piped stdin\n--subscriptions a b (or -s a b) selects subscriptions; --management-groups a b selects management groups. Explicit scope families are mutually exclusive.\n--first aliases --limit (default 50, maximum 1000); --no-truncate keeps full cell values without changing --limit; --full requests a 1000-row page and expands cells, as on rg query. --skip-token continues a page.\nScope: explicit flags, then profile managementGroup, then profile subscriptions, else all accessible subscriptions. Azure CLI defaults to all accessible subscriptions.\n--skip and --allow-partial-scopes are unsupported and rejected; use --skip-token for paging. --query (JMESPath) is unsupported.\nOutput: unchanged rg query TOON, including legacy pagination hints. String and compact JSON cells truncate at 200 chars (ARM resource IDs are not truncated) unless --no-truncate or --full.\nExamples: az-axi graph query -q Resources --first 5; az-axi graph query --file query.kql --subscriptions <id>'),
   "monitor log-analytics query": 'az-axi monitor log-analytics query --analytics-query <kql> | --file <path> | piped stdin\n--workspace / -w <alias|guid> is required; aliases come from the profile. ARM workspace resource IDs are rejected.\n--timespan / -t defaults to P1D and intersects KQL time filters; Azure CLI defaults to all available data.\n--limit defaults to 50 displayed rows; --full expands cells and still honors --limit. Additional workspaces are unsupported.\nOutput: unchanged logs query TOON, including workspace, workspaceId, timespan, total, count, rows.\nExamples: az-axi monitor log-analytics query --analytics-query Heartbeat -w <guid>; az-axi monitor log-analytics query --file hunt.kql -w sentinel -t P7D',
   "config init": "az-axi config init --name <name> --auth az|token [--default]\n--workspace alias=<guid>,... and --token-env arm=VAR,logs=VAR,graph=VAR configure auth.\nWrites a local profile only. No Azure writes.\nExamples: az-axi config init --name work --auth az; az-axi config init --name ci --auth token --default",
   "config list": "Lists profiles, scope and write status.\nExamples: az-axi config list; az-axi config list --config <path>",
@@ -438,7 +440,7 @@ const HELP_FOOTER = [
   "",
   "Selector flags on every command: --profile, --tenant, --subscription a,b, --management-group, --config.",
   "Output: TOON on stdout. --full disables truncation, --fields a,b limits list columns, --limit N caps rows.",
-  hostedText("Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.", "Reads and writes follow the identity's Azure access. A profile with allowWrites: false, or $AZ_AXI_READ_ONLY=1, refuses every write, including api writes. Named writes preview first and api writes are sent directly."),
+  hostedText("Named commands read by default and gate their writes; api sends ARM writes directly. $AZ_AXI_READ_ONLY=1 refuses every write.", "Reads and writes follow the identity's Azure access. A profile with allowWrites: false, or $AZ_AXI_READ_ONLY=1, refuses every write, including api writes. Named writes preview first and api writes are sent directly."),
   ...hostedOnly([], ["Secret values Azure returns are hidden, and actions that return a secret are refused, unless the profile sets showSecrets: true."]),
 ];
 
@@ -461,7 +463,7 @@ const HELP_TEXT = {
   az: AZ_HELP,
   group: ["az-axi group list", "az-axi group show --name <group> --subscription <id>", LEAF_HELP["group list"], LEAF_HELP["group show"]].join("\n"),
   resource: ["az-axi resource list", "az-axi resource show --ids <ARM-id>", LEAF_HELP["resource list"], LEAF_HELP["resource show"]].join("\n"),
-  tag: ["az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", LEAF_HELP["tag update"]].join("\n"),
+  tag: [hostedText("az-axi tag update --subscription <id> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]", "az-axi tag update --subscription <id>|--management-group <name> --resource-id <ARM-id> --operation merge|delete --tags k=v [k=v ...]"), LEAF_HELP["tag update"]].join("\n"),
   home: [
     "az-axi                                   # dashboard: profile, identity, subscriptions, alerts, score, exposure, writes",
     "az-axi home                              # same as above",
@@ -510,14 +512,14 @@ const HELP_TEXT = {
     "Examples: az-axi sub list; az-axi sub list --subscription <id>",
   ].join("\n"),
   rg: [
-    'az-axi rg query "<kql>" [--subscription a,b] [--management-group mg] [--limit 50] [--no-truncate] [--skip-token <t>]',
+    hostedText('az-axi rg query "<kql>" [--subscription a,b] [--management-group mg] [--limit 50] [--skip-token <t>]', 'az-axi rg query "<kql>" [--subscription a,b] [--management-group mg] [--limit 50] [--no-truncate] [--skip-token <t>]'),
     "az-axi rg query --file query.kql          # multi-line KQL from a file",
     "cat query.kql | az-axi rg query            # multi-line KQL from stdin",
     "For flag input use `az-axi graph query --graph-query <kql>` (or -q); rg query accepts positional KQL, --file or stdin.",
     "",
     "POST /providers/Microsoft.ResourceGraph/resources (api-version 2024-04-01). The query is sent unchanged.",
     "Scope: --subscription/--management-group flags, then profile managementGroup, then profile subscriptions.",
-    "Output: total, count, rows; string and compact JSON cells truncate at 200 chars (ARM resource IDs are not truncated) unless --no-truncate or --full.",
+    hostedText("Output: total, count, rows; nested objects are compact JSON truncated at 200 chars unless --full.", "Output: total, count, rows; string and compact JSON cells truncate at 200 chars (ARM resource IDs are not truncated) unless --no-truncate or --full."),
     "When a skip token is returned, help[] has the exact command for the next page.",
     'Examples: az-axi rg query "Resources | take 5"; az-axi rg query "Resources | summarize count() by type"',
   ].join("\n"),
@@ -591,14 +593,14 @@ const HELP_TEXT = {
     "         [--query 'k=v&k2=v2'] [--body '<json>' | --body-file <path>] [--raw] [--all] [--if-match <etag>]",
     "az-axi api /subscriptions --api-version 2022-12-01",
     "",
-    "Raw REST passthrough for any read, query or write to ARM, Graph or Log Analytics. Paths are relative to the host root.",
+    hostedText("Raw REST passthrough for any read, query or ARM write. Paths are relative to the host root.", "Raw REST passthrough for any read, query or write to ARM, Graph or Log Analytics. Paths are relative to the host root."),
     "--api-version is required for arm when the path has no api-version query parameter.",
     "JSON body: use --body, --body-file, or piped stdin (exactly one source). Empty stdin means no body; invalid JSON is refused before requests.",
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
-    hostedText("Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. ARM writes need no profile opt-in. Graph and Log Analytics writes need the profile's allowWrites. The service decides what the identity may change.", "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. A profile with allowWrites: false refuses them, and the service decides what the identity may change."),
+    hostedText("ARM writes (POST, PUT, PATCH, DELETE) are sent once as given: no profile opt-in, preview, --confirm or write log.", "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. A profile with allowWrites: false refuses them, and the service decides what the identity may change."),
     "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
-    hostedText("$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.", "$AZ_AXI_READ_ONLY=1 refuses every write. An action whose answer carries a secret (listKeys, regenerate actions, new application passwords, Temporary Access Passes, or a $batch part with one) needs showSecrets: true in the profile and is refused before sending otherwise. Setting or removing a credential is an ordinary write."),
+    hostedText("$AZ_AXI_READ_ONLY=1 refuses every write. Credential-returning actions and graph or logs writes are always refused.", "$AZ_AXI_READ_ONLY=1 refuses every write. An action whose answer carries a secret (listKeys, regenerate actions, new application passwords, Temporary Access Passes, or a $batch part with one) needs showSecrets: true in the profile and is refused before sending otherwise. Setting or removing a credential is an ordinary write."),
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",
     "az-axi api PATCH <resource-path> --api-version <v> < body.json",
@@ -672,7 +674,7 @@ export const TOP_LEVEL_HELP = [
 /** Leaves that make no Azure request: they read or write local files only. */
 const LOCAL_LEAVES = new Set(["config init", "config list", "config path", "setup hooks"]);
 const EFFECT_NOTES: Readonly<Record<string, string>> = {
-  api: hostedText("GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides", "GET, HEAD, reviewed query POSTs and actions that only list a secret read. Other methods write to the selected --resource (arm, graph or logs) under the profile's read/write setting, and the service decides"),
+  api: hostedText("GET, HEAD and reviewed query POSTs read. Other methods write to ARM, and the service decides. Graph and Log Analytics writes are refused", "GET, HEAD, reviewed query POSTs and actions that only list a secret read. Other methods write to the selected --resource (arm, graph or logs) under the profile's read/write setting, and the service decides"),
   "network nsg rule create": "Destructive: a Deny rule can cut live traffic, needs --confirm",
   "tag update": hostedText("Subscription or management-group scope the profile names", "Subscription or management-group scope, limited only by write lists the profile sets"),
 };

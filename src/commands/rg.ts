@@ -112,7 +112,7 @@ function formatCell(value: unknown, noTruncate: boolean): unknown {
     return noTruncate ? text : truncate(text, CELL_TRUNCATE).text;
   }
   if (typeof value === "string") {
-    return noTruncate || isArmResourceId(value) ? value : truncate(value, CELL_TRUNCATE).text;
+    return noTruncate ? value : truncate(value, CELL_TRUNCATE).text;
   }
   return value;
 }
@@ -132,6 +132,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const full = flagBool(args, "full");
   const noTruncateFlag = flagBool(args, "no-truncate");
   const noTruncate = full || noTruncateFlag;
+  const cell = (value: unknown): unknown =>
+    formatCell(value, noTruncate || (!profile.hosted && typeof value === "string" && isArmResourceId(value)));
   const limit = full ? Number.POSITIVE_INFINITY : (flagNumber(args, "limit") ?? DEFAULT_LIMIT);
   if (!(limit > 0)) {
     throw new AxiError("flag --limit must be greater than 0", "VALIDATION_ERROR", ["Example: --limit 20"]);
@@ -243,9 +245,9 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(row)) {
       if (key === "id" && typeof value === "string" && !showFullId) {
-        out[key] = formatCell(shortenResourceId(value, names), noTruncate);
+        out[key] = cell(shortenResourceId(value, names));
       } else {
-        out[key] = formatCell(value, noTruncate);
+        out[key] = cell(value);
       }
     }
     return out;

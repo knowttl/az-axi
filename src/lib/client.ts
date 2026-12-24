@@ -4,13 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { AxiError } from "axi-sdk-js";
 import { KqlError, responseDiagnostics, responseInvalid, type KqlDiagnostic } from "./errors.js";
 import { resolveCredential } from "./auth.js";
-import { tokenEnvFor, type Resource, type ResolvedProfile } from "./config.js";
-import { assertCredentialAllowed, assertPassthroughWriteAllowed, enforceGates, type GateOptions } from "./gates.js";
+import { secretModeOf, tokenEnvFor, type Resource, type ResolvedProfile } from "./config.js";
+import { assertCredentialAllowed, assertHostedResource, assertPassthroughWriteAllowed, enforceGates, type GateOptions } from "./gates.js";
 import { inspectRequest, type RequestInspection, type RequestShape } from "./policy.js";
 import { canonicalSegments } from "./requestPath.js";
 import { assertEffectAllows } from "./registry.js";
 import { workspaceCustomerIdCommand } from "./queries.js";
-import { cutBeforeMark, hideCallerWords, hideVendorReason, REDACTED, redactText } from "./redact.js";
+import { cutReason, hideErrorText, REDACTED } from "./redact.js";
 import { packageInfo } from "./version.js";
 import { formatFlagValue, quoteFlagValue } from "./shell.js";
 
@@ -88,25 +88,32 @@ function transportCode(err: unknown): string | undefined {
   return (err as { cause?: { code?: string }; code?: string })?.cause?.code ?? (err as { code?: string })?.code;
 }
 
-export function buildUrl(options: RequestOptions): string {
-  const resource = options.resource ?? "arm";
-  const host = HOSTS[resource];
+function assertPlainPath(path: string): void {
   // The URL parser would fold dot segments and leading slashes, so the raw
   // path is checked first, with the same reading every gate uses.
-  canonicalSegments(/^[a-z][a-z0-9+.-]*:\/\//i.test(options.path) ? options.path : `/${options.path.replace(/^\/(?!\/)/, "")}`);
+  canonicalSegments(/^[a-z][a-z0-9+.-]*:\/\//i.test(path) ? path : `/${path.replace(/^\/(?!\/)/, "")}`);
   // The URL parser drops tabs and line breaks, so an authority holding one could name another host than it shows.
-  if (/[\x00-\x20\x7f]/.test(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(options.path)?.[1] ?? "")) {
+  if (/[\x00-\x20\x7f]/.test(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(path)?.[1] ?? "")) {
     throw new AxiError("refusing a URL with control characters or spaces in its host part", "VALIDATION_ERROR", [
       "Pass a path from the host root, for example /subscriptions",
     ]);
   }
+}
+
+export function buildUrl(options: RequestOptions, profile?: Pick<ResolvedProfile, "hosted">): string {
+  const resource = options.resource ?? "arm";
+  const host = HOSTS[resource];
+  // 0.1 sent a path read from a file with its line end, which the URL parser drops.
+  const path = profile?.hosted ? options.path.replace(/[\r\n]+$/, "") : options.path;
+  // A hosted read keeps every path spelling 0.1 accepted. No check decides on the path of a read.
+  if (!profile?.hosted || !/^(?:GET|HEAD)$/i.test(options.method ?? "GET")) assertPlainPath(path);
   let url: URL;
   try {
-    url = /^[a-z][a-z0-9+.-]*:\/\//i.test(options.path)
-      ? new URL(options.path)
-      : new URL(`https://${host}/${options.path.replace(/^\/+/, "")}`);
+    url = /^[a-z][a-z0-9+.-]*:\/\//i.test(path)
+      ? new URL(path)
+      : new URL(`https://${host}/${path.replace(/^\/+/, "")}`);
   } catch {
-    throw new AxiError(`invalid request path '${options.path}'`, "VALIDATION_ERROR", [
+    throw new AxiError(`invalid request path '${path}'`, "VALIDATION_ERROR", [
       "Pass a path from the host root, for example /subscriptions",
     ]);
   }
@@ -168,8 +175,9 @@ async function transmit<T>(
   options.signal?.throwIfAborted();
   const resource = options.resource ?? "arm";
   const method = (options.method ?? "GET").toUpperCase();
-  const url = buildUrl(options);
+  const url = buildUrl(options, profile);
   const shape = { resource, method, path: new URL(url).pathname, body: options.body };
+  assertHostedResource(profile, shape);
   const inspected = inspectRequest(shape);
   const cls = inspected.cls;
   const isWrite = cls !== "read" && cls !== "query";
@@ -179,7 +187,7 @@ async function transmit<T>(
 
   const credential = await resolveCredential(profile, resource, options.signal);
   const token = credential.header.replace(/^Bearer /, "");
-  const scrub = (text: string) => redactText(token ? text.split(token).join(REDACTED) : text);
+  const scrub = (text: string) => hideErrorText(text, { token });
   const unknownOutcome = (requestId: string): AxiError => {
     const target = new URL(url);
     if (method === "POST") target.pathname = target.pathname.replace(/\/[^/]+\/?$/, "");
@@ -260,7 +268,8 @@ async function transmit<T>(
       throw new ApiRequestError(translateError({
         status: response.status,
         headers: responseHeaders,
-        text: scrub(text),
+        text,
+        token,
         callerSecrets: options.callerSecrets ?? [],
         profile,
         resource,
@@ -390,6 +399,8 @@ interface ErrorContext {
   status: number;
   headers: Record<string, string>;
   text: string;
+  /** The credential that was sent. */
+  token: string;
   callerSecrets: readonly string[];
   profile: ResolvedProfile;
   resource: Resource;
@@ -447,14 +458,15 @@ function isAuthFailure(status: number, code: string | undefined): boolean {
 function translateError(ctx: ErrorContext): AxiError {
   const { status, headers, profile, resource, path } = ctx;
   const parsedError = readApiError(ctx.text);
-  const armCode = parsedError.code;
-  const innerCode = parsedError.innerCode;
-  // The tool's own credential and the caller's secrets are hidden before the cut, so no part of one is left at the edge.
-  const cut = (text: string) => {
-    const hidden = hideCallerWords(text, ctx.callerSecrets);
-    return hidden.slice(0, cutBeforeMark(hidden, 400));
-  };
-  const message = cut(redactText(parsedError.message ?? ctx.text));
+  // 0.1 read the answer with only the sent credential replaced, and its rules still apply to that text.
+  const seenText = ctx.token ? ctx.text.split(ctx.token).join(REDACTED) : ctx.text;
+  const seen = readApiError(seenText);
+  // Only the message has its own hiding below, so a legacy run takes everything else as 0.1 read it.
+  const { code: armCode, innerCode, diagnostics } = secretModeOf(profile) === "legacy" ? seen : parsedError;
+  const hide = (text: string, seenAs: string | undefined, limit?: number) =>
+    hideErrorText(text, { token: ctx.token, callers: ctx.callerSecrets, seen: seenAs ?? seenText, limit });
+  // Hidden before the cut, so no part of a secret is left at the edge.
+  const message = hide(parsedError.message ?? ctx.text, seen.message, 400);
   const trace = `requestId: ${ctx.requestId}`;
   const fail = (text: string, code: string, hints: string[]) => new AxiError(text, code, [...hints, trace]);
   const codes = [
@@ -464,8 +476,9 @@ function translateError(ctx: ErrorContext): AxiError {
 
   // Azure checks the caller's access before it acts, so a 401 or 403 answer to a write in Azure's own
   // error shape changed nothing. Another answer, such as a proxy's page, keeps the usual handling.
-  if (ctx.write && (status === 401 || status === 403) && typeof armCode === "string") {
-    const reason = parsedError.message ? cut(hideVendorReason(parsedError.message)) : "";
+  // A hosted run without a showSecrets setting keeps the 0.1 answer, which prints no reason for a rejected credential.
+  if (ctx.write && secretModeOf(profile) !== "legacy" && (status === 401 || status === 403) && typeof armCode === "string") {
+    const reason = parsedError.message ? cutReason(parsedError.message, 400, "", ctx.callerSecrets) : "";
     return fail(`write refused by ${HOSTS[resource]} (HTTP ${status}), nothing was changed: ${reason || "no reason given"}`,
       isAuthFailure(status, armCode) ? "AUTH_REQUIRED" : "FORBIDDEN", [
         isAuthFailure(status, armCode)
@@ -511,7 +524,7 @@ function translateError(ctx: ErrorContext): AxiError {
     if (kqlQuery) {
       const syntax = /syntax/i.test(innerCode ?? armCode ?? "");
       return new KqlError(`The server rejected the query (${syntax ? "syntax" : "semantic"} error): ${message || "bad request"}`,
-        parsedError.diagnostics ?? [], [
+        diagnostics ?? [], [
           "Offline KQL parsing does not check tables, columns, workspace functions, permissions or service-specific restrictions; check these and request options, then retry",
           ...codes, trace,
         ]);
