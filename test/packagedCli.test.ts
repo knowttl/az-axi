@@ -32,7 +32,9 @@ describe("clean-installed package regression for #122", () => {
     const install = spawnSync(process.env.AZ_AXI_TEST_PNPM ?? "pnpm", ["install", "--prefer-offline", "--store-dir", process.env.AZ_AXI_TEST_PNPM_STORE ?? storeDir, "--cache-dir", process.env.AZ_AXI_TEST_PNPM_CACHE!, "--ignore-scripts", "--dir", join(dir, "install"), join(dir, tarball)], {
       cwd: join(dir, "install"), encoding: "utf8",
       env: {
-        ...process.env, COREPACK_ENABLE_NETWORK: "0", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
+        // The install may need the package registry, so only this step runs without the loopback-only guard.
+        ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS?.replace(/--import=\S*loopback-only\.mjs/g, ""),
+        COREPACK_ENABLE_NETWORK: "0", COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
         npm_config_userconfig: join(dir, ".npmrc"), NPM_CONFIG_USERCONFIG: join(dir, ".npmrc"),
         npm_config_globalconfig: join(dir, "global.npmrc"), NPM_CONFIG_GLOBALCONFIG: join(dir, "global.npmrc"),
       },

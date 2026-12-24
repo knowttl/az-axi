@@ -60,7 +60,7 @@ describe("doctor", () => {
     expect(result.package).toMatch(/az-axi \d+\.\d+\.\d+/);
     expect(String(result.config)).toContain("implicit az profile");
     expect(result.profiles).toEqual([
-      { name: "az", auth: "az", identity: "ada@contoso.com", type: "user", subscriptions: 3, workspaces: "(none)", writes: "disabled (default)", writeSubscriptions: "(none)", status: "ok" },
+      { name: "az", auth: "az", identity: "ada@contoso.com", type: "user", subscriptions: 3, workspaces: "(none)", writes: "ENABLED (Azure decides)", writeSubscriptions: "(any)", status: "ok" },
     ]);
     expect(result.readOnly).toEqual({ set: false, forced: false });
     expect(result.writeLog).toBe(collapseHomeDirectory(resolveWriteLogPath()));
@@ -85,18 +85,18 @@ describe("doctor", () => {
         version: 1, profiles: {
           work: { auth: "az", workspaces: { sentinel: SUB_A, audit: SUB_A } },
           sandbox: { auth: "az", subscriptions: [SUB_A], allowWrites: true },
-          ci: { auth: "token" },
+          ci: { auth: "token", allowWrites: false },
         },
       }),
     );
     const result = await rows();
     expect(result.map((row) => [row.name, row.writes, row.status])).toEqual([
-      ["work", "disabled (default)", "ok"],
-      ["sandbox", "ENABLED for 1 subscription", "ok"],
-      ["ci", "disabled (default)", "ok"],
+      ["work", "ENABLED (Azure decides)", "ok"],
+      ["sandbox", "ENABLED, named writes limited to 1 subscription", "ok"],
+      ["ci", "disabled (allowWrites: false)", "ok"],
     ]);
     expect(result[2]).toMatchObject({ identity: "(token)", type: "token" });
-    expect(result.map((row) => row.writeSubscriptions)).toEqual(["(none)", SUB_A, "(none)"]);
+    expect(result.map((row) => row.writeSubscriptions)).toEqual(["(any)", SUB_A, "(none)"]);
     expect(result.map((row) => row.workspaces)).toEqual(["sentinel,audit", "(none)", "(none)"]);
     // token mode never spawns az
     expect(runAzMock).toHaveBeenCalledTimes(2);
@@ -130,7 +130,7 @@ describe("doctor", () => {
   });
 
   it("rejects invalid profiles before making live checks", async () => {
-    writeFileSync(path, JSON.stringify({ version: 1, profiles: { bad: { auth: "az", allowWrites: true }, good: { auth: "az" } } }));
+    writeFileSync(path, JSON.stringify({ version: 1, profiles: { bad: { auth: "az", allowWrites: "yes" }, good: { auth: "az" } } }));
     await expect(run([])).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     expect(runAzMock).not.toHaveBeenCalled();
   });

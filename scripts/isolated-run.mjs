@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Isolate the command and all its children, including CLI subprocesses in tests.
+// Isolate the command and all its children, including CLI subprocesses in tests, and keep them off the network.
 // Resolve cached install tools before isolating HOME; package tests never bootstrap Corepack.
 const cache = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
 const corepack = process.env.COREPACK_HOME || join(cache, "node/corepack");
@@ -35,6 +35,7 @@ try {
       AZURE_CONFIG_DIR: join(home, ".azure"),
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${new URL("./loopback-only.mjs", import.meta.url).href}`.trim(),
     },
   });
   if (result.error) throw result.error;

@@ -129,6 +129,51 @@ describe("setup hooks", () => {
     expect(readFileSync(plugin, "utf8")).toBe("// hand-written\n");
   });
 
+  it("reports partial with the failure when an older hook is still in place but this run could not update it", async () => {
+    const home = join(dir, "home");
+    const entry = join(dir, "pkg/dist/bin/az-axi-hook.js");
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, "");
+    mkdirSync(join(dir, "pkg/scripts"), { recursive: true });
+    writeFileSync(join(dir, "pkg/scripts/claude-guard.mjs"), "");
+    const codex = join(home, ".codex");
+    mkdirSync(codex, { recursive: true });
+    writeFileSync(join(codex, "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "/old/az-axi-hook", timeout: 10 }] }] } }));
+    chmodSync(join(codex, "hooks.json"), 0o444);
+    chmodSync(codex, 0o555);
+    try {
+      const result = await installHooks({ homeDir: home, execPath: entry });
+      expect(result.hooks).toMatchObject({ status: "partial", claude: true, codex: true, opencode: true });
+      expect((result.help as string[]).some((line) => line.startsWith(`${join(codex, "hooks.json")}: `))).toBe(true);
+    } finally {
+      chmodSync(codex, 0o755);
+      chmodSync(join(codex, "hooks.json"), 0o644);
+    }
+  });
+
+  it("does not count a hook left under the legacy session_start name as installed", async () => {
+    const home = join(dir, "home");
+    const entry = join(dir, "pkg/dist/bin/az-axi-hook.js");
+    mkdirSync(dirname(entry), { recursive: true });
+    writeFileSync(entry, "");
+    mkdirSync(join(dir, "pkg/scripts"), { recursive: true });
+    writeFileSync(join(dir, "pkg/scripts/claude-guard.mjs"), "");
+    const codex = join(home, ".codex");
+    mkdirSync(codex, { recursive: true });
+    const legacy = { type: "command", command: "/old/az-axi-hook", timeout: 10 };
+    writeFileSync(join(codex, "hooks.json"), JSON.stringify({ hooks: { session_start: [legacy], SessionStart: [{ hooks: [{ ...legacy, command: entry }] }] } }));
+    chmodSync(join(codex, "hooks.json"), 0o444);
+    chmodSync(codex, 0o555);
+    try {
+      expect((await installHooks({ homeDir: home, execPath: entry })).hooks).toMatchObject({ status: "partial", codex: false });
+    } finally {
+      chmodSync(codex, 0o755);
+      chmodSync(join(codex, "hooks.json"), 0o644);
+    }
+    expect((await installHooks({ homeDir: home, execPath: entry })).hooks).toMatchObject({ status: "installed", codex: true });
+    expect(JSON.parse(readFileSync(join(codex, "hooks.json"), "utf8")).hooks.session_start).toBeUndefined();
+  });
+
   it("prefers the portable binary name once the entry is on PATH", async () => {
     const home = join(dir, "home");
     const bin = join(dir, "bin");

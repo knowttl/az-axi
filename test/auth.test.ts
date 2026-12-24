@@ -579,6 +579,13 @@ describe("token mode", () => {
 });
 
 describe("the token never reaches rendered output", () => {
+  it("leaves no part of a secret where an az failure is cut at 300 characters", async () => {
+    fakeAz({ code: 1, stderr: `${"x".repeat(270)} token=vendor-secret-value-that-crosses-the-cut` });
+    const text = render(await failure(resolveCredential(profile(), "arm")));
+    expect(text).toContain("az said: ");
+    expect(text).not.toContain("vendor");
+  });
+
   it("stays out of az failures that echo it", async () => {
     for (const outcome of [
       { stdout: JSON.stringify({ accessToken: "", note: TOKEN }) },

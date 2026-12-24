@@ -18,7 +18,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi nsg-rule-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] },
+    reader: { auth: "token", allowWrites: false, subscriptions: [SUB] },
     writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
   } }));
 });

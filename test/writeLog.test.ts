@@ -22,6 +22,7 @@ const INPUT: WriteLogInput = {
   correlationId: CORRELATION_ID,
   httpStatus: 200,
   outcome: "success",
+  sent: true,
 };
 
 const LISTED_FIELDS = [
@@ -33,6 +34,7 @@ const LISTED_FIELDS = [
   "outcome",
   "profile",
   "requestId",
+  "sent",
   "time",
   "url",
 ].sort();

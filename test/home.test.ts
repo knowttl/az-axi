@@ -59,7 +59,7 @@ describe("dashboard skeleton", () => {
       identity: "ada@contoso.com",
       type: "user",
       subscriptions: 2,
-      writes: "disabled (default)",
+      writes: "ENABLED (Azure decides)",
       writeSubscriptions: [],
       readOnly: { set: false, forced: false },
       writeLog: collapseHomeDirectory(resolveWriteLogPath()),
@@ -90,14 +90,14 @@ describe("dashboard skeleton", () => {
     }
   });
 
-  it("reports configured write scope, environment override and log without write-enablement hints", async () => {
+  it("reports configured write scope, environment override and log", async () => {
     const sub = "00000000-0000-0000-0000-000000000020";
     writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, profiles: { sandbox: { auth: "token", allowWrites: true, subscriptions: [sub] } } }));
     process.env.AZ_AXI_WRITE_LOG = join(dir, "custom.log");
     process.env.AZ_AXI_PROFILE = "sandbox";
     process.env.AZ_AXI_SUBSCRIPTION = "00000000-0000-0000-0000-000000000021";
     const result = await run(["--subscription", "00000000-0000-0000-0000-000000000022"]);
-    expect(result).toMatchObject({ writes: "ENABLED for 1 subscription", writeSubscriptions: [sub], readOnly: { set: false, forced: false }, writeLog: join(dir, "custom.log") });
+    expect(result).toMatchObject({ writes: "ENABLED, named writes limited to 1 subscription", writeSubscriptions: [sub], readOnly: { set: false, forced: false }, writeLog: join(dir, "custom.log") });
     process.env.AZ_AXI_READ_ONLY = "true";
     expect(await run([])).toMatchObject({ writes: "disabled (AZ_AXI_READ_ONLY)", writeSubscriptions: [sub], readOnly: { set: true, forced: true } });
     process.env.AZ_AXI_READ_ONLY = "0";

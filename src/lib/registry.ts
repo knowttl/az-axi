@@ -1,5 +1,6 @@
 import { AxiError } from "axi-sdk-js";
-import { redact } from "./redact.js";
+import { defaultSecretMode, hostedByArtium } from "./config.js";
+import { finishRedaction, hideSecrets, redact, setSecretMode, withSecretsNotice } from "./redact.js";
 import type { RequestClass } from "./policy.js";
 import { GLOBAL_FLAG_SCHEMA, type FlagSchema } from "./args.js";
 import { AZ_HELP } from "./azHelp.js";
@@ -13,6 +14,12 @@ import { MONITOR_READS_HELP, monitorLeafHelp } from "./monitorHelp.js";
 import { SECURITY_READS_HELP, securityReadLeafHelp } from "./securityHelp.js";
 import { STORAGE_HELP, storageLeafHelp } from "./storageHelp.js";
 import { KEYVAULT_HELP, keyvaultLeafHelp } from "./keyvaultHelp.js";
+
+// A hosted run prints the 0.1 help wherever the new text would not hold there. An invalid
+// AZ_AXI_HOSTED fails when the command starts, so help never decides on it.
+const HOSTED = (() => { try { return hostedByArtium(); } catch { return false; } })();
+const hostedText = (main: string, current: string): string => (HOSTED ? main : current);
+const hostedOnly = <T>(main: T[], current: T[]): T[] => (HOSTED ? main : current);
 
 /**
  * What a command may do to Azure (PLAN.md Section 6.13.9). `config init` writes a
@@ -226,12 +233,20 @@ const LOADERS = {
 
 let activeEffect: Effect | undefined;
 
-/** Runs a command with its declared effect enforced on every request, and redacts its output. */
+/**
+ * Runs a command with its declared effect enforced on every request, and redacts
+ * its output. Secret values Azure returns stay hidden unless the selected
+ * profile shows them, and the answer says once when a hidden value is in it.
+ * A preview always hides them and never says so, because the setting would
+ * not show them there.
+ */
 export async function runCommand(name: string, args: string[]): Promise<Record<string, unknown>> {
   const load = COMMANDS[name];
   if (!load) throw new AxiError(`unknown command \`${name}\``, "VALIDATION_ERROR", ["Run `az-axi --help` for the full command surface"]);
   const { run } = await load();
-  return redact(await runWithEffect(commandMeta(name).effect, () => run(args)));
+  setSecretMode(defaultSecretMode());
+  const output = await runWithEffect(commandMeta(name).effect, () => run(args));
+  return output.dryRun === true ? finishRedaction(hideSecrets(output)).value : withSecretsNotice(redact(output));
 }
 
 /** Runs `fn` with `effect` enforced on every request it sends through the client. */
@@ -423,7 +438,8 @@ const HELP_FOOTER = [
   "",
   "Selector flags on every command: --profile, --tenant, --subscription a,b, --management-group, --config.",
   "Output: TOON on stdout. --full disables truncation, --fields a,b limits list columns, --limit N caps rows.",
-  "Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.",
+  hostedText("Named commands read by default and gate their writes; api sends ARM writes directly, and Graph and Log Analytics writes when the profile has allowWrites. $AZ_AXI_READ_ONLY=1 refuses every write.", "Reads and writes follow the identity's Azure access. A profile with allowWrites: false, or $AZ_AXI_READ_ONLY=1, refuses every write, including api writes. Named writes preview first and api writes are sent directly."),
+  ...hostedOnly([], ["Secret values Azure returns are hidden, and actions that return a secret are refused, unless the profile sets showSecrets: true."]),
 ];
 
 const HELP_TEXT = {
@@ -580,9 +596,9 @@ const HELP_TEXT = {
     "JSON body: use --body, --body-file, or piped stdin (exactly one source). Empty stdin means no body; invalid JSON is refused before requests.",
     "Lists with a value[] array return count plus value; --all follows ARM nextLink (up to 10 pages).",
     "Strings truncate at 4,000 chars unless --full.",
-    "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. ARM writes need no profile opt-in. Graph and Log Analytics writes need the profile's allowWrites. The service decides what the identity may change.",
+    hostedText("Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. ARM writes need no profile opt-in. Graph and Log Analytics writes need the profile's allowWrites. The service decides what the identity may change.", "Writes (POST, PUT, PATCH, DELETE) are sent once as given to the selected --resource, with no preview, --confirm or write log. A profile with allowWrites: false refuses them, and the service decides what the identity may change."),
     "--if-match sends an If-Match header on writes. HTTP 201/202 writes with a valid tracking URL return operationUrl and an op status command without polling.",
-    "$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.",
+    hostedText("$AZ_AXI_READ_ONLY=1 refuses every write. Actions that create or return credentials, Graph and Log Analytics bodies with credential fields, and $batch parts that do either are always refused.", "$AZ_AXI_READ_ONLY=1 refuses every write. An action whose answer carries a secret (listKeys, regenerate actions, new application passwords, Temporary Access Passes, or a $batch part with one) needs showSecrets: true in the profile and is refused before sending otherwise. Setting or removing a credential is an ordinary write."),
     "Examples: az-axi api /subscriptions --api-version 2022-12-01",
     "az-axi api POST /providers/Microsoft.ResourceGraph/resources --api-version 2024-04-01 --body-file query.json",
     "az-axi api PATCH <resource-path> --api-version <v> < body.json",
@@ -656,10 +672,13 @@ export const TOP_LEVEL_HELP = [
 /** Leaves that make no Azure request: they read or write local files only. */
 const LOCAL_LEAVES = new Set(["config init", "config list", "config path", "setup hooks"]);
 const EFFECT_NOTES: Readonly<Record<string, string>> = {
-  api: "GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides",
+  api: hostedText("GET, HEAD and reviewed query POSTs read. Other methods write to the selected --resource (arm, graph or logs), Graph and Log Analytics writes need allowWrites, and the service decides", "GET, HEAD, reviewed query POSTs and actions that only list a secret read. Other methods write to the selected --resource (arm, graph or logs) under the profile's read/write setting, and the service decides"),
   "network nsg rule create": "Destructive: a Deny rule can cut live traffic, needs --confirm",
-  "tag update": "Subscription or management-group scope the profile names",
+  "tag update": hostedText("Subscription or management-group scope the profile names", "Subscription or management-group scope, limited only by write lists the profile sets"),
 };
+
+/** The effect of each `api` method. A POST reads only when the request policy reviews it as a query or a secret listing. */
+export const API_METHOD_EFFECTS = { GET: "read", HEAD: "read", POST: "write", PUT: "write", PATCH: "write", DELETE: "write" } as const;
 
 /** The machine-readable effect of every command and alias, from the runtime-enforced registry effects. */
 export function commandEffectsDocument(): string {
@@ -678,6 +697,7 @@ export function commandEffectsDocument(): string {
       command,
       effect: effectOf(leaf),
       ...(EFFECT_NOTES[leaf.path] === undefined ? {} : { note: EFFECT_NOTES[leaf.path] }),
+      ...(leaf.path === "api" ? { methods: API_METHOD_EFFECTS } : {}),
     }))),
   }, null, 2)}\n`;
 }

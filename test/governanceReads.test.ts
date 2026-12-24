@@ -7,10 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/lib/client.js", () => ({ sendRequest: vi.fn(), request: vi.fn(), requestAll: vi.fn() }));
 
-import { run as runPolicy } from "../src/commands/policy.js";
+import { run as runPolicyCommand } from "../src/commands/policy.js";
+import { finishRedaction } from "../src/lib/redact.js";
 import { run as runLock } from "../src/commands/lock.js";
 import { run as runDeny } from "../src/commands/denyAssignment.js";
 import { request, requestAll } from "../src/lib/client.js";
+
+/** The command answer as printed, with hidden values finished. */
+const runPolicy = async (argv: string[]) => finishRedaction(await runPolicyCommand(argv)).value;
 import { shortDate } from "../src/lib/format.js";
 import { clearSubscriptionCache } from "../src/lib/scope.js";
 import { routeArgv } from "../src/lib/router.js";
@@ -187,7 +191,7 @@ describe("policy assignment show", () => {
     expect(full.parameters).toContain("public-value");
     expect(full.parameters).toContain("***redacted***");
     expect(JSON.parse(full.parameters as string)).toEqual({
-      adminPassword: { type: "String", value: "***redacted***", defaultValue: "***redacted***", allowedValues: "***redacted***" },
+      adminPassword: "***redacted***",
       deploymentInput: { type: "secureString", defaultValue: "***redacted***", allowedValues: "***redacted***" },
       allowed: { value: "public-value", defaultValue: "public-default", allowedValues: ["public-allowed"] },
     });

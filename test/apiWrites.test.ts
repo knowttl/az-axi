@@ -227,7 +227,7 @@ describe("api passthrough writes", () => {
       for (const suffix of ["", "/", "?api-version=1", "/?api-version=1"]) {
         const path = `${TARGET}/providers/${resource}/${representation}${suffix}`;
         for (const target of [path, path.slice(1), `https://management.azure.com${path}`]) {
-          await expect(run([method, target, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
+          await expect(run([method, target, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
         }
       }
     }
@@ -243,10 +243,11 @@ describe("api passthrough writes", () => {
     expect(requests()).toEqual([{ method: "PUT", url: `https://management.azure.com${path}?api-version=1`, body: { properties: {} } }]);
   });
 
-  const writer = () => {
+  const writer = (settings: Record<string, unknown> = { allowWrites: true, subscriptions: [SUB] }) => {
     writeFileSync(join(http.dir, "config.json"), JSON.stringify({ version: 1, profiles: {
-      reader: { auth: "token", allowWrites: true, subscriptions: [SUB] } } }), { mode: 0o600 });
+      reader: { auth: "token", ...settings } } }), { mode: 0o600 });
   };
+  const sent = () => requests().map((request) => `${request.method} ${request.url}`);
 
   it.each([["graph", "/v1.0/users/user1", "https://graph.microsoft.com"], ["logs", "/v1/workspaces/w1", "https://api.loganalytics.io"]])("sends %s writes to the service on a profile with allowWrites", async (resource, path, host) => {
     writer();
@@ -256,61 +257,90 @@ describe("api passthrough writes", () => {
     expect(requests().map((request) => `${request.method} ${request.url}`)).toEqual(["PUT", "PATCH", "POST", "DELETE"].map((method) => `${method} ${host}${path}`));
   });
 
-  it.each([["graph", "/v1.0/users/user1"], ["logs", "/v1/workspaces/w1"]])("refuses %s writes on a profile without allowWrites before any fetch", async (resource, path) => {
+  it.each([["graph", "/v1.0/users/user1"], ["logs", "/v1/workspaces/w1"]])("sends %s writes on a profile without a write setting", async (resource, path) => {
+    for (const method of ["PUT", "PATCH", "POST", "DELETE"]) await run([method, path, "--resource", resource, "--body", "{}"]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([["arm", TARGET], ["graph", "/v1.0/users/user1"], ["logs", "/v1/workspaces/w1"]])("refuses %s writes on a profile with allowWrites: false before any fetch", async (resource, path) => {
+    writer({ allowWrites: false });
     for (const method of ["PUT", "PATCH", "POST", "DELETE"]) {
-      await expect(run([method, path, "--resource", resource, "--body", "{}"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
+      await expect(run([method, path, "--resource", resource, "--api-version", "1", "--body", "{}"])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
     "/v1.0/applications/app1/microsoft.graph.addPassword", "/v1.0/applications/app1/Microsoft.Graph.AddPassword",
-    "/v1.0/applications/app1/addPassword()", "/v1.0/applications/app1/microsoft.graph.addKey()",
-    "/v1.0/applications/app1/%61ddPassword", "/beta/trustFramework/keySets/k1/uploadSecret",
-    "/beta/trustFramework/keySets/k1/uploadPkcs12", "/beta/trustFramework/keySets/k1/uploadCertificate",
-    "/v1.0/servicePrincipals/sp1/microsoft.graph.addTokenSigningCertificate()",
-  ])("refuses the Graph credential spelling %s on a profile with allowWrites", async (path) => {
+    "/v1.0/applications/app1/addPassword()", "/v1.0/applications/app1/%61ddPassword",
+    "/v1.0/applications/app1/addPassword;v=1", "/v1.0/applications/app1/addPassword.", "/v1.0/applications/app1/addPassword%20",
+    "/v1.0/users/user1/authentication/temporaryAccessPassMethods", "/v1.0/users/user1/authentication/passwordMethods/p1/resetPassword",
+  ])("refuses the Graph secret action spelling %s until the profile shows secrets", async (path) => {
     writer();
-    await expect(run(["POST", path, "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(run(["POST", path, "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
     expect(fetchMock).not.toHaveBeenCalled();
+    writer({ showSecrets: true });
+    await run(["POST", path, "--resource", "graph", "--body", "{}"]);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it.each([
     "/v1/workspaces/w1/microsoft.operationalinsights.listKeys", "/v1/workspaces/w1/listKeys()", "/v1/workspaces/w1/sharedKeys",
-  ])("refuses the Log Analytics credential spelling %s", async (path) => {
+  ])("refuses the Log Analytics secret action spelling %s until the profile shows secrets", async (path) => {
     writer();
-    await expect(run(["POST", path, "--resource", "logs", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(run(["POST", path, "--resource", "logs", "--body", "{}"])).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
+    ["POST", "/v1.0/applications/app1/microsoft.graph.addKey()", {}],
+    ["POST", "/beta/trustFramework/keySets/k1/uploadSecret", {}],
+    ["POST", "/beta/trustFramework/keySets/k1/uploadPkcs12", {}],
+    ["POST", "/beta/trustFramework/keySets/k1/uploadCertificate", {}],
+    ["POST", "/v1.0/servicePrincipals/sp1/microsoft.graph.addTokenSigningCertificate()", {}],
+    ["POST", "/v1.0/applications/app1/federatedIdentityCredentials", {}],
+    ["POST", "/v1.0/servicePrincipals/sp1/createPasswordSingleSignOnCredentials", {}],
+    ["PUT", "/v1.0/servicePrincipals/sp1/synchronization/secrets", {}],
+    ["DELETE", "/v1.0/users/user1/authentication/temporaryAccessPassMethods/t1", {}],
     ["PATCH", "/v1.0/applications/app1", { passwordCredentials: [{ displayName: "x" }] }],
     ["PATCH", "/v1.0/applications/app1", { keyCredentials: [] }],
     ["PATCH", "/v1.0/users/user1", { passwordProfile: { forceChangePasswordNextSignIn: true } }],
     ["POST", "/v1.0/users", { displayName: "a", nested: [{ deeper: { PasswordProfile: {} } }] }],
     ["POST", "/v1.0/applications", { api: { x: { [["keyCredentials", "odata.type"].join("@")]: "#Collection" } } }],
     ["POST", "/v1.0/applications", { displayName: "a", federatedIdentityCredentials: [{ name: "x" }] }],
-    ["POST", "/v1.0/applications/app1/addPassword;v=1", {}],
-    ["POST", "/v1.0/applications/app1/addPassword.", {}],
-    ["POST", "/v1.0/applications/app1/addPassword%20", {}],
     ["POST", "/v1.0/me/changePassword", { currentPassword: "x", newPassword: "y" }],
-  ])("refuses a Graph %s %s whose path or body carries a credential in another spelling or depth", async (method, path, body) => {
-    writer();
-    await expect(run([method, path, "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "READ_ONLY" });
+  ])("sends a Graph %s %s that only sets or removes a credential as an ordinary write", async (method, path, body) => {
+    await run([method, path, "--resource", "graph", "--body", JSON.stringify(body)]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    fetchMock.mockClear();
+    writer({ allowWrites: false });
+    await expect(run([method, path, "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([
     { requests: [{ id: "1", method: "POST", url: "/applications/app1/addPassword", body: {} }] },
-    { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "POST", url: "applications/app1/microsoft.graph.addKey()", body: {} }] },
-    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", body: { passwordProfile: { password: "x" } }, headers: { "Content-Type": "application/json" } }] },
-    { requests: [{ id: "1", method: "POST", url: "/$batch", body: { requests: [{ id: "a", method: "POST", url: "/servicePrincipals/sp1/addKey", body: {} }] } }] },
-  ])("refuses a Graph batch with a credential part %j", async (body) => {
-    writer();
+    { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "POST", url: "applications/app1/microsoft.graph.addPassword()", body: {} }] },
+    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", body: {} }, { id: "2", method: "POST", url: "/users/user1/authentication/temporaryAccessPassMethods", body: {} }] },
+    { requests: [{ id: "1", method: "POST", url: "/$batch", body: { requests: [{ id: "a", method: "POST", url: "/applications/app1/%61ddPassword", body: {} }] } }] },
+  ])("refuses a Graph batch with a secret part until the profile shows secrets %j", async (body) => {
     for (const version of ["v1.0", "beta"]) {
-      await expect(run(["POST", `/${version}/$batch`, "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "READ_ONLY" });
+      await expect(run(["POST", `/${version}/$batch`, "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
     }
     expect(fetchMock).not.toHaveBeenCalled();
+    writer({ showSecrets: true });
+    await run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "POST", url: "applications/app1/microsoft.graph.addKey()", body: {} }] },
+    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", body: { passwordProfile: { password: "x" } }, headers: { "Content-Type": "application/json" } }] },
+  ])("sends a Graph batch whose parts only set a credential as a write %j", async (body) => {
+    await run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    writer({ allowWrites: false });
+    await expect(run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
   });
 
   it.each([
@@ -323,26 +353,31 @@ describe("api passthrough writes", () => {
     { requests: [{ id: "1", method: "GET", url: "/me", Url: "/applications/app1/addPassword" }] },
     { requests: [{ id: "1", method: "GET", Method: "POST", url: "/me" }] },
     { requests: [{ id: "1", method: "PATCH", url: "/users/user1", BODY: { displayName: "x" } }] },
+    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", body: {} }], passwordProfile: {} },
+    { requests: [{ id: "1", method: "PATCH", url: "/users/user1", body: {}, keyCredentials: [] }] },
+    { requests: [{ id: "1", method: "GET", url: "/me", path: "/applications/app1/addPassword" }] },
   ])("refuses a Graph batch that cannot be read completely %j", async (body) => {
     writer();
     await expect(run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("refuses a Log Analytics $batch with a credential part", async () => {
+  it("refuses a Log Analytics $batch with a secret part", async () => {
     writer();
     const body = { requests: [{ id: "1", workspace: "w1", method: "POST", path: "/microsoft.operationalinsights.listKeys", body: {} }] };
-    await expect(run(["POST", "/v1/$batch", "--resource", "logs", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "READ_ONLY" });
+    await expect(run(["POST", "/v1/$batch", "--resource", "logs", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("sends a Graph $batch of reads as a read, even without allowWrites", async () => {
+  it("sends a Graph $batch of reads as a read, even with allowWrites: false", async () => {
+    writer({ allowWrites: false });
     const body = { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "GET", url: "users/user1?$select=id", body: null }] };
     await run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)]);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
-  it("treats a Graph $batch with a write part as a write that needs allowWrites", async () => {
+  it("treats a Graph $batch with a write part as a write that allowWrites: false refuses", async () => {
+    writer({ allowWrites: false });
     const body = { requests: [{ id: "1", method: "GET", url: "/me" }, { id: "2", method: "PATCH", url: "/users/user1", body: { displayName: "x" } }] };
     await expect(run(["POST", "/v1.0/$batch", "--resource", "graph", "--body", JSON.stringify(body)])).rejects.toMatchObject({ code: "WRITES_DISABLED" });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -358,20 +393,12 @@ describe("api passthrough writes", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "/v1.0/applications/app1/addPassword", "/v1.0/servicePrincipals/sp1/addKey", "/v1.0/servicePrincipals/sp1/addTokenSigningCertificate",
-    "/v1.0/applications/app1/federatedIdentityCredentials", "/v1.0/users/user1/authentication/temporaryAccessPassMethods",
-    "/v1.0/users/user1/authentication/passwordMethods/p1/resetPassword", "/v1.0/servicePrincipals/sp1/createPasswordSingleSignOnCredentials",
-    "/v1.0/servicePrincipals/sp1/synchronization/secrets",
-  ])("refuses Graph write %s that creates or returns a credential", async (path) => {
-    await expect(run(["POST", path, "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: "READ_ONLY" });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("passes a Graph 403 on", async () => {
+  it("reports a Graph 403 to a write as refused, with nothing changed and Graph's reason", async () => {
     writer();
     fetchMock.mockImplementation(() => Promise.resolve(json({ error: { code: "Authorization_RequestDenied", message: "Insufficient privileges" } }, 403)));
-    await expect(run(["PATCH", "/v1.0/users/user1", "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({ code: expect.stringMatching(/FORBIDDEN|PERMISSION|AUTH|API_ERROR/) });
+    await expect(run(["PATCH", "/v1.0/users/user1", "--resource", "graph", "--body", "{}"])).rejects.toMatchObject({
+      code: "FORBIDDEN", message: "write refused by graph.microsoft.com (HTTP 403), nothing was changed: Insufficient privileges",
+    });
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 });

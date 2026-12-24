@@ -145,7 +145,7 @@ describe("end to end with a stubbed network", () => {
     } }));
     const result = runStubbed(["doctor"], 200, { value: [{ subscriptionId: SUB }] });
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("ci,token,(token),token,1,sentinel,disabled (default),ok");
+    expect(result.stdout).toContain(`ci,token,(token),token,1,sentinel,"ENABLED, named writes limited to 1 subscription",ok,${SUB}`);
     expect(result.stdout).not.toContain(TOKEN);
 
     const forced = runStubbed(["doctor"], 200, { value: [] }, { AZ_AXI_READ_ONLY: "1" });

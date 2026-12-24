@@ -11,8 +11,9 @@ Azure inspection and operations for agents and the humans running them, with com
 Azure CLI JSON and raw REST responses expose more fields than an agent usually needs to choose its next action.
 az-axi provides bounded TOON metadata views, explicit empty states and scoped next-step hints through a shell interface.
 Native commands call Azure REST APIs directly; Azure CLI supplies the default ambient authentication.
-Named write commands use explicit gates, previews and verification so agents can inspect Azure before proposing a change.
-The raw `api` passthrough sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`.
+Reads and writes follow the identity's Azure access, and a profile with `allowWrites: false` never writes.
+Named write commands use previews and verification so agents can inspect Azure before proposing a change, and the raw `api` passthrough sends writes directly.
+Secret values Azure returns stay hidden unless a human sets `showSecrets: true` on the profile.
 
 ## Quickstart
 
@@ -88,12 +89,15 @@ The [command guide and generated exact leaf table](docs/commands.md#exact-comman
 
 ## Safety
 
-Named commands read Azure by default; `config init` and `setup hooks` only write local settings.
-The raw `api` passthrough sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`, under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+Without a setting, a profile can read and write, and Azure RBAC decides what the identity may change.
+`allowWrites: false` on the profile, or `AZ_AXI_READ_ONLY=1`, refuses every write, including raw `api` writes under the [REST passthrough policy](docs/safety.md#rest-passthrough-writes).
+`config init` and `setup hooks` only write local settings.
 Review previews and use the [least-privilege permissions](docs/safety.md#permissions) appropriate to each service.
 See the [named-write gates, command matrix, verification limits and audit log](docs/safety.md#writes).
 The [Claude Bash guard](docs/safety.md#agent-approval-hook) asks for approval of recognized `--execute` commands and `api` write methods in interactive sessions with permission prompts enabled.
 Credentials come from existing Azure CLI sign-in or private SecretRefs; az-axi does not persist acquired bearer tokens.
+Secret values Azure returns are hidden, and actions whose answer is a secret are refused, unless the profile sets [`showSecrets: true`](docs/safety.md#secrets-azure-returns).
+az-axi's own credential and tokens are never shown.
 Recognized secrets are redacted, but arbitrary provider text may contain sensitive data; inspect output before sharing it.
 See [credential protections](docs/configuration.md#authentication) and [metadata and data boundaries](docs/safety.md#metadata-reads-and-security-boundaries).
 
@@ -117,7 +121,9 @@ Select profiles with `--profile` or `AZ_AXI_PROFILE`; see [precedence, SecretRef
 | `AZ_AXI_ARM_TOKEN`, `AZ_AXI_LOGS_TOKEN`, `AZ_AXI_GRAPH_TOKEN` | ARM, Log Analytics and Graph token SecretRefs | Unset |
 | `AZ_AXI_STORAGE_TOKEN`, `AZ_AXI_VAULT_TOKEN`, `AZ_AXI_REGISTRY_TOKEN` | Native data-plane token SecretRefs | Unset |
 | `AZ_AXI_READ_ONLY` | [Force read-only mode](docs/configuration.md#environment-variables), including for `api` | Off |
+| `AZ_AXI_SHOW_SECRETS` | [Show secret values Azure returns](docs/configuration.md#environment-variables) for an environment profile | Off |
 | `AZ_AXI_WRITE_LOG` | Override the named-write journal path | Platform state directory + `writes.log` |
+| `AZ_AXI_HOSTED` | [Marks a run hosted by Artium](docs/safety.md#hosted-by-artium), so absent settings keep the 0.1 rules | Off |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | Absolute Unix config/state roots | `~/.config`, `~/.local/state` |
 | `APPDATA`, `LOCALAPPDATA` | Windows config/state roots | `~/AppData/Roaming`, `~/AppData/Local` |
 | `NODE_EXTRA_CA_CERTS` | Extra PEM root CA file for TLS | Unset |

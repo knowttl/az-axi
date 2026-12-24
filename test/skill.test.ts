@@ -18,7 +18,7 @@ describe("packaged agent skill", () => {
     expect(match).not.toBeNull();
     expect(parse(match![1]!)).toEqual({
       name: "az-axi",
-      description: "Inspect Azure subscriptions, resources, RBAC, activity, Defender, Sentinel, network, policy, and Log Analytics. Named writes are gated and need human approval and explicit execution; the raw api passthrough sends ARM writes directly.",
+      description: "Inspect Azure subscriptions, resources, RBAC, activity, Defender, Sentinel, network, policy, and Log Analytics. Reads and writes follow the identity's Azure access. Named writes preview first and need human approval and explicit execution, and the raw api passthrough sends writes directly.",
       "user-invocable": false,
     });
   });

@@ -103,4 +103,12 @@ describe("partialErrorText", () => {
     expect(text).toContain("ServerTimeout: One shard timed out");
     expect(text).toContain("table SigninLogs is missing");
   });
+
+  it("hides secrets before it cuts the text at 500 characters", () => {
+    for (let pad = 380; pad < 460; pad += 7) {
+      const text = partialErrorText({ message: `${"x".repeat(pad)} token=vendor-secret-value ${"y".repeat(200)}` });
+      expect(text).not.toMatch(/token=[a-z]|vendor/);
+      expect(text).toContain("xxx");
+    }
+  });
 });

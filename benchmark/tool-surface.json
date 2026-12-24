@@ -1,12 +1,12 @@
 {
   "tokenizer": "o200k_base",
   "skill": {
-    "frontmatter": 64,
-    "body": 5746,
-    "total": 5809
+    "frontmatter": 74,
+    "body": 5881,
+    "total": 5954
   },
   "help": {
-    "topLevel": 1506,
+    "topLevel": 1537,
     "auth": 51,
     "home": 244,
     "setup": 182,
@@ -26,7 +26,7 @@
     "sentinel": 2909,
     "exposure": 457,
     "logs": 343,
-    "api": 556,
+    "api": 576,
     "op": 98,
     "az": 308,
     "storage": 495,
@@ -41,5 +41,5 @@
     "vmss": 1304,
     "disk": 882
   },
-  "helpTotal": 20087
+  "helpTotal": 20138
 }

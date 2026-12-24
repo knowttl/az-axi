@@ -31,6 +31,8 @@ export interface WriteLogEntry {
   httpStatus: number;
   /** `success` (acceptance with no-wait), or the write/poll error code. */
   outcome: string;
+  /** Whether the write request was handed to the network. False means nothing was sent. */
+  sent: boolean;
 }
 
 /** What the caller supplies; `time` defaults to now when omitted. */
@@ -66,6 +68,7 @@ export function appendWriteLog(input: WriteLogInput, file: string = resolveWrite
     correlationId: input.correlationId,
     httpStatus: input.httpStatus,
     outcome: input.outcome,
+    sent: input.sent,
   };
   appendPrivateFile(file, redactText(`${JSON.stringify(entry)}\n`));
 }

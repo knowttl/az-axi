@@ -3,7 +3,7 @@ import { RESOURCE_GRAPH_RESOURCES, SUBSCRIPTIONS_LIST } from "../lib/apiVersions
 import { assertKnownFlags, flagString, parseArgs } from "../lib/args.js";
 import { identityOf } from "../lib/auth.js";
 import { requestAll, sendRequest } from "../lib/client.js";
-import { loadConfig, readOnlyForced, writeStatus } from "../lib/config.js";
+import { loadConfig, profileAllowsWrites, readOnlyForced, writeStatus } from "../lib/config.js";
 import { graphScope, profileFromArgs, scopeFlags } from "../lib/context.js";
 import { DESCRIPTION } from "../help.js";
 import { collapseHomeDirectory, homeHeader } from "../lib/paths.js";
@@ -276,8 +276,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     defender,
     score,
     exposure,
-    writes: writeStatus(profile.allowWrites, profile.writeSubscriptions, profile).label,
-    writeSubscriptions: profile.allowWrites === true ? profile.writeSubscriptions : [],
+    writes: writeStatus(profile).label,
+    writeSubscriptions: profileAllowsWrites(profile) ? profile.writeSubscriptions ?? [] : [],
     readOnly: { set: process.env.AZ_AXI_READ_ONLY !== undefined, forced: readOnlyForced() },
     writeLog: collapseHomeDirectory(resolveWriteLogPath()),
   };

@@ -1,6 +1,6 @@
 import { encode } from "@toon-format/toon";
 import { AxiError } from "axi-sdk-js";
-import { redact, redactText } from "./redact.js";
+import { redact, redactText, withSecretsNotice } from "./redact.js";
 import { ResponseDiagnostics } from "../response-diagnostics.js";
 
 /** Response-local evidence, retained through the request and write error wrappers. */
@@ -51,7 +51,7 @@ export class WriteExecutionError extends AxiError {
 
 const USAGE_CODES = new Set([
   "VALIDATION_ERROR", "UNKNOWN_FLAG", "AUTH_REQUIRED", "NOT_FOUND", "FORBIDDEN",
-  "READ_ONLY", "WRITES_DISABLED", "SUBSCRIPTION_NOT_WRITABLE", "CONFIRM_REQUIRED", "CONFIRM_MISMATCH",
+  "READ_ONLY", "SECRETS_HIDDEN", "WRITES_DISABLED", "SUBSCRIPTION_NOT_WRITABLE", "CONFIRM_REQUIRED", "CONFIRM_MISMATCH",
 ]);
 
 /** Both entry points redact structured and unexpected failures before encoding. */
@@ -71,7 +71,7 @@ export function formatError(error: unknown): { output: string; exitCode: number 
     kql.diagnostics.forEach((diagnostic, index) => { diagnostics[index]!.token = redact(diagnostic.token); });
   }
   return {
-    output: `${encode(redacted)}\n`,
+    output: `${encode(withSecretsNotice(redacted))}\n`,
     exitCode: error instanceof AxiError && USAGE_CODES.has(error.code) ? 2 : 1,
   };
 }

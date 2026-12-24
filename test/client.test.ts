@@ -12,7 +12,7 @@ import { formatError } from "../src/lib/errors.js";
 const TOKEN = "tok-9f3c1d7a-distinctive-secret";
 
 function profile(overrides: Partial<ResolvedProfile> = {}): ResolvedProfile {
-  return { name: "ci", source: "implicit", auth: "token", writeSubscriptions: [], ...overrides };
+  return { name: "ci", source: "implicit", auth: "token", ...overrides };
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -72,7 +72,7 @@ describe("client execution backstop", () => {
         for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
           for (const execute of [false, true]) {
             await expect(sendRequest(writer(), { method: "POST", path, apiVersion: "1", execute,
-              confirm: resource.split("/").at(-1)!, body })).rejects.toMatchObject({ code: "READ_ONLY" });
+              confirm: resource.split("/").at(-1)!, body })).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
             expect(fetchMock).not.toHaveBeenCalled();
           }
         }
@@ -118,7 +118,7 @@ describe("client execution backstop", () => {
       for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
         for (const execute of [false, true]) {
           await expect(sendRequest(writer(), { method: "POST", path, apiVersion: "1", execute,
-            confirm: suffix ? "slot1" : "app1" })).rejects.toMatchObject({ code: "READ_ONLY" });
+            confirm: suffix ? "slot1" : "app1" })).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
           expect(fetchMock).not.toHaveBeenCalled();
         }
       }
@@ -131,9 +131,9 @@ describe("client execution backstop", () => {
         const target = `${path}/providers/Microsoft.ApiManagement/service/apim1/${suffix}/${representation}`;
         for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
           await expect(sendRequest(writer(), { method: "POST", path, apiVersion: "1", execute: true, confirm: suffix.split("/").at(-1)! }))
-            .rejects.toMatchObject({ code: "READ_ONLY" });
+            .rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
           await expect(sendPassthroughRequest(profile(), { method: "POST", path, apiVersion: "1" }))
-            .rejects.toMatchObject({ code: "READ_ONLY" });
+            .rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
         }
       }
     }
@@ -167,7 +167,7 @@ describe("client execution backstop", () => {
       const target = `${path}/providers/Microsoft.ContainerService/managedClusters/cluster1${suffix}/${representation}`;
       for (const execute of [false, true]) {
         await expect(sendRequest(writer(), { method: "POST", path: target, apiVersion: "1", execute, confirm: "cluster1" }))
-          .rejects.toMatchObject({ code: "READ_ONLY" });
+          .rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
         expect(fetchMock).not.toHaveBeenCalled();
       }
     }
@@ -182,7 +182,7 @@ describe("client execution backstop", () => {
       for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
         for (const execute of [false, true]) {
           await expect(sendRequest(writer(), { method: "POST", path, execute, confirm: "search1" }))
-            .rejects.toMatchObject({ code: "READ_ONLY" });
+            .rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
           expect(fetchMock).not.toHaveBeenCalled();
         }
       }
@@ -200,11 +200,30 @@ describe("client execution backstop", () => {
       for (const path of [target, target.slice(1), `https://management.azure.com${target}`]) {
         for (const execute of [false, true]) {
           await expect(sendRequest(writer(), { method: "POST", path, apiVersion: "1", execute,
-            confirm: suffix ? "user1" : "account1", body })).rejects.toMatchObject({ code: "READ_ONLY" });
+            confirm: suffix ? "user1" : "account1", body })).rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
           expect(fetchMock).not.toHaveBeenCalled();
         }
       }
     }
+  });
+
+  it("sends a secret action in every spelling once the profile shows secrets, under the write gates when it mints one", async () => {
+    const shown = () => profile({ showSecrets: true, writeSubscriptions: [sub] });
+    for (const action of ["listKeys", "LISTKEYS", "%6cistKeys/?api-version=1"]) {
+      const target = `${path}/providers/Microsoft.Storage/storageAccounts/account1/${action}`;
+      fetchMock.mockReset().mockResolvedValueOnce(json({ keys: [{ value: "vendor-key" }] }));
+      expect(await sendRequest(shown(), { method: "POST", path: target, apiVersion: "1" })).toMatchObject({ status: 200 });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    }
+    fetchMock.mockReset();
+    const regenerate = `${path}/providers/Microsoft.Storage/storageAccounts/account1/regenerateKey`;
+    await expect(sendRequest(shown(), { method: "POST", path: regenerate, apiVersion: "1" })).rejects.toMatchObject({ code: "API_ERROR" });
+    await expect(sendRequest(profile({ showSecrets: true, allowWrites: false }), { method: "POST", path: regenerate, apiVersion: "1", execute: true }))
+      .rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(json({ keys: [] }));
+    await sendRequest(shown(), { method: "POST", path: regenerate, apiVersion: "1", execute: true });
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it.each([201, 202, 400, 429, 503])("preserves HTTP %s metadata when reading the body fails", async (status) => {
@@ -273,7 +292,7 @@ describe("passthrough send path", () => {
   const sub = "00000000-0000-0000-0000-000000000021";
   const path = `/subscriptions/${sub}/resourceGroups/rg-demo`;
 
-  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s on a profile without writes and outside its subscriptions", async (method) => {
+  it.each(["PUT", "PATCH", "POST", "DELETE"])("sends %s on a profile without a write setting and outside its subscriptions", async (method) => {
     fetchMock.mockImplementation(async () => json({}));
     const other = "00000000-0000-0000-0000-000000000022";
     const scoped = profile({ subscriptions: [other], writeSubscriptions: [other] });
@@ -292,16 +311,68 @@ describe("passthrough send path", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the credential block and needs allowWrites for Graph and Logs writes", async () => {
-    await expect(sendPassthroughRequest(profile(), { method: "POST", path: `${path}/providers/Microsoft.Storage/storageAccounts/sa/listKeys`, apiVersion: "1" }))
-      .rejects.toMatchObject({ code: "READ_ONLY" });
-    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: { passwordProfile: { password: "x" } } }))
-      .rejects.toMatchObject({ code: "READ_ONLY" });
-    await expect(sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
+  it("refuses every api write on a profile with allowWrites: false, ARM included", async () => {
+    const off = profile({ allowWrites: false });
+    await expect(sendPassthroughRequest(off, { method: "PATCH", path, apiVersion: "1", body: {} })).rejects.toMatchObject({ code: "WRITES_DISABLED" });
+    await expect(sendPassthroughRequest(off, { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} }))
       .rejects.toMatchObject({ code: "WRITES_DISABLED" });
-    await expect(sendPassthroughRequest(profile(), { method: "POST", resource: "logs", path: "/v1/workspaces/ws/search", body: {} }))
+    await expect(sendPassthroughRequest(off, { method: "POST", resource: "logs", path: "/v1/workspaces/ws/search", body: {} }))
       .rejects.toMatchObject({ code: "WRITES_DISABLED" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a secret action until the profile shows secrets, and sends a credential it only sets as a write", async () => {
+    await expect(sendPassthroughRequest(profile(), { method: "POST", path: `${path}/providers/Microsoft.Storage/storageAccounts/sa/listKeys`, apiVersion: "1" }))
+      .rejects.toMatchObject({ code: "SECRETS_HIDDEN" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
+    await sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: { passwordProfile: { password: "x" } } });
+    await sendPassthroughRequest(profile(), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: {} });
+    await sendPassthroughRequest(profile(), { method: "POST", resource: "logs", path: "/v1/workspaces/ws/search", body: {} });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await expect(sendPassthroughRequest(profile({ allowWrites: false }), { method: "PATCH", resource: "graph", path: "/v1.0/users/user1", body: { passwordProfile: { password: "x" } } }))
+      .rejects.toMatchObject({ code: "WRITES_DISABLED" });
+  });
+
+  it.each([[401, "AUTH_REQUIRED"], [403, "FORBIDDEN"]] as const)("reports a %s answer to a write as refused by Azure with nothing changed", async (status, code) => {
+    fetchMock.mockResolvedValueOnce(json({ error: { code: "AuthorizationFailed", message: "The client does not have authorization to perform action" } }, status));
+    const error = await failure(sendPassthroughRequest(profile(), { method: "PATCH", path, apiVersion: "1", body: {} }));
+    expect(error).toMatchObject({ code, message: `write refused by management.azure.com (HTTP ${status}), nothing was changed: The client does not have authorization to perform action` });
+    expect(error.suggestions.join("\n")).not.toMatch(/Reader/);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(["Denied for https://a.blob.core.windows.net/c?sv=1&sig=abc", "Denied: token=abc", "Denied: AccountKey=abc;"])("keeps the status of a refused write when its reason %s holds a secret", async (reason) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "AuthorizationFailed", message: reason } }), { status: 403, headers: { "content-type": "application/json" } }));
+    const error = await failure(sendPassthroughRequest(profile(), { method: "PATCH", path, apiVersion: "1", body: {} }));
+    const printed = formatError(error).output;
+    expect(printed).toContain("write refused by management.azure.com (HTTP 403), nothing was changed: ");
+    expect(printed).not.toContain("abc");
+  });
+
+  it("passes on Azure's reason for a refused write, with the tool's own token hidden in it in any encoding", async () => {
+    const token = process.env.AZ_AXI_ARM_TOKEN!;
+    const encoded = Buffer.from(`Bearer ${token}`).toString("base64");
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "AuthorizationFailed", message: `Forbidden for ${encoded}` } }), { status: 403, headers: { "content-type": "application/json" } }));
+    const error = await failure(sendPassthroughRequest(profile(), { method: "PATCH", path, apiVersion: "1", body: {} }));
+    expect(error.message).toMatch(/^write refused by management\.azure\.com \(HTTP 403\), nothing was changed: Forbidden for /);
+    expect(error.message).toContain("***redacted***");
+    expect(error.message).not.toContain(Buffer.from(token).toString("base64").slice(4, -4));
+  });
+
+  it.each([401, 403])("makes no refusal claim for a %i page that is not in Azure's error shape", async (status) => {
+    fetchMock.mockResolvedValueOnce(new Response("<html>proxy says no</html>", { status, headers: { "content-type": "text/html" } }));
+    const error = await failure(sendPassthroughRequest(profile(), { method: "PATCH", path, apiVersion: "1", body: {} }));
+    expect(error.message).not.toContain("nothing was changed");
+  });
+
+  it("hides the tool's own token in a reason before it is cut, and never cuts the marker", async () => {
+    const token = process.env.AZ_AXI_ARM_TOKEN!;
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "AuthorizationFailed", message: `${"a".repeat(395)}${token}` } }), { status: 403, headers: { "content-type": "application/json" } }));
+    const error = await failure(sendPassthroughRequest(profile(), { method: "PATCH", path, apiVersion: "1", body: {} }));
+    expect(error.message).toContain("nothing was changed: aaa");
+    expect(error.message).not.toContain(token.slice(0, 5));
+    expect(error.message.replaceAll("***redacted***", "")).not.toContain("***");
   });
 });
 
@@ -340,6 +411,12 @@ describe("buildUrl", () => {
     );
     for (const path of ["https://management.azure.com\\subscriptions\\x/resourceGroups/rg", "https://management.azure.com\\..\\/subscriptions/x", `https://${["user:pass", "management.azure.com"].join("@")}/subscriptions/x`]) {
       expect(() => buildUrl({ path, apiVersion: "1" })).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    }
+    for (const path of ["https://user:pass@management.azure.com/subscriptions/x", "https://user@management.azure.com/subscriptions/x"]) {
+      expect(() => buildUrl({ path, apiVersion: "1" })).toThrowError("refusing a URL with a user name or password in it");
+    }
+    for (const path of ["https://manage\tment.azure.com/subscriptions/x", "https://management.azure.com\n/subscriptions/x", "https://management .azure.com/x", "https://management.azure.com\x7f/x"]) {
+      expect(() => buildUrl({ path, apiVersion: "1" })).toThrowError("refusing a URL with control characters or spaces in its host part");
     }
     expect(buildUrl({ path: "/subscriptions/x/protectionContainers/iaasvmcontainerv2;rg;vm", apiVersion: "1" })).toContain("/iaasvmcontainerv2;rg;vm?");
     // A protocol-relative path is refused, not folded onto the resource host.
@@ -439,6 +516,15 @@ describe("sendRequest", () => {
     expect(await request(profile(), { path: "/x", apiVersion: "1", raw: true })).toBe("plain");
     fetchMock.mockImplementationOnce(async () => new Response("", { status: 200 }));
     expect(await request(profile(), { path: "/x", apiVersion: "1" })).toBeUndefined();
+  });
+
+  it("reads a JSON answer behind a byte order mark, and refuses several JSON values or text that only starts like JSON", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('{"a":1}')]), { status: 200 }));
+    expect(await request(profile(), { path: "/x", apiVersion: "1" })).toEqual({ a: 1 });
+    for (const text of ['{"a":1}\n{"a":2}', '{"a":1} trailing', "[1, 2"]) {
+      fetchMock.mockImplementationOnce(async () => new Response(text, { status: 200 }));
+      await expect(request(profile(), { path: "/x", apiVersion: "1" }), text).rejects.toMatchObject({ code: "API_ERROR" });
+    }
   });
 
   it("rejects a successful HTML response without exposing its contents", async () => {

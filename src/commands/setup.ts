@@ -64,18 +64,26 @@ export async function installHooks(options: InstallHooksOptions = {}): Promise<R
     codex: hasManagedHook(targets.codex),
     opencode: contains(join(targets.openCodePlugins, "axi-az-axi.js"), "axi-sdk-js managed opencode plugin: az-axi"),
   };
-  const installed = Object.values(agents).every(Boolean);
+  // An older hook can still be in place when this run failed, so a failure always makes the result partial.
+  const installed = failures.length === 0 && Object.values(agents).every(Boolean);
   return {
     hooks: { status: installed ? "installed" : "partial", ...agents, claudeGuard: true },
-    help: [...(installed ? [] : failures), "Restart your agent session to receive az-axi ambient context"],
+    help: [...failures, "Restart your agent session to receive az-axi ambient context"],
   };
 }
 
-/** Whether a settings file holds an az-axi SessionStart entry; never reads Codex's config.toml. */
+type HookEntry = { command?: unknown };
+
+/**
+ * Whether a settings file holds an az-axi SessionStart entry and no leftover
+ * under the legacy `session_start` name, which setup moves; never reads Codex's config.toml.
+ */
 function hasManagedHook(path: string): boolean {
+  const managed = (hook: HookEntry) => typeof hook.command === "string" && hook.command.includes("az-axi");
   try {
-    const settings = JSON.parse(readFileSync(path, "utf8")) as { hooks?: { SessionStart?: { hooks?: { command?: unknown }[] }[] } };
-    return settings.hooks?.SessionStart?.some((group) => group.hooks?.some((hook) => typeof hook.command === "string" && hook.command.includes("az-axi"))) ?? false;
+    const settings = JSON.parse(readFileSync(path, "utf8")) as { hooks?: { SessionStart?: { hooks?: HookEntry[] }[]; session_start?: HookEntry[] } };
+    if (Array.isArray(settings.hooks?.session_start) && settings.hooks.session_start.some(managed)) return false;
+    return settings.hooks?.SessionStart?.some((group) => group.hooks?.some(managed)) ?? false;
   } catch {
     return false;
   }

@@ -109,7 +109,7 @@ describe("built CLI governance reads offline", () => {
     expect(fullShow.stdout).not.toContain("private-");
     expect((decode(fullList.stdout) as { rows: unknown[] }).rows.length).toBeGreaterThan(0);
     expect(JSON.parse((decode(fullShow.stdout) as { parameters: string }).parameters)).toEqual({
-      adminPassword: { type: "String", value: "***redacted***", defaultValue: "***redacted***", allowedValues: "***redacted***" },
+      adminPassword: "***redacted***",
       deploymentInput: { type: "secureString", defaultValue: "***redacted***", allowedValues: "***redacted***" },
       region: { type: "String", defaultValue: "public-region", allowedValues: ["public-region"] },
     });

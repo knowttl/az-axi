@@ -16,7 +16,7 @@ import { enforceGates } from "../lib/gates.js";
 import { parseTimeoutFlag } from "../lib/lro.js";
 import { assertReadOnlyBoundary, classifyRequest } from "../lib/policy.js";
 import { canonicalSegments } from "../lib/requestPath.js";
-import { REDACTED, redact } from "../lib/redact.js";
+import { REDACTED, callerSecrets, hideCallerValues, hideCallerWords, hideSecrets } from "../lib/redact.js";
 import { commandMeta, TAG_UPDATE_FLAGS } from "../lib/registry.js";
 import { shortenResourceId } from "../lib/scope.js";
 import { formatFlagValue, quoteFlagValue } from "../lib/shell.js";
@@ -213,7 +213,7 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
   const sentTags = operation === "Delete"
     ? Object.fromEntries(entries.map((entry) => [entry.key, null]))
     : inputTags;
-  const tagFlags = Object.entries(redact(inputTags))
+  const tagFlags = Object.entries(hideSecrets(inputTags))
     .map(([key, value]) => formatFlagValue("tags", `${key}=${value}`));
   const command = (etag: string | undefined) =>
     [
@@ -291,7 +291,8 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
       help: [`\`${command(ifMatch ?? etag)}\``],
     };
   }
-  return executeWrite({
+  const ownSecrets = callerSecrets(inputTags);
+  const written = executeWrite({
     profile,
     method: "PATCH",
     path: buildUrl({ path: tagsPath, apiVersion: RESOURCE_TAGS }),
@@ -306,5 +307,10 @@ export async function run(argv: string[]): Promise<Record<string, unknown>> {
     // The tags wrapper 404s until the first merge creates it; a missing probe
     // then means empty current state, not a missing target.
     allowMissing: true,
+    callerSecrets: ownSecrets,
+  });
+  return written.then((result) => hideCallerValues(result, ownSecrets), (error: unknown) => {
+    if (error instanceof AxiError) error.message = hideCallerWords(error.message, ownSecrets);
+    throw error;
   });
 }

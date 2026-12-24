@@ -1,6 +1,6 @@
 ---
 name: az-axi
-description: "Inspect Azure subscriptions, resources, RBAC, activity, Defender, Sentinel, network, policy, and Log Analytics. Named writes are gated and need human approval and explicit execution; the raw api passthrough sends ARM writes directly."
+description: "Inspect Azure subscriptions, resources, RBAC, activity, Defender, Sentinel, network, policy, and Log Analytics. Reads and writes follow the identity's Azure access. Named writes preview first and need human approval and explicit execution, and the raw api passthrough sends writes directly."
 user-invocable: false
 ---
 
@@ -73,8 +73,8 @@ RBAC, Resource Graph, Log Analytics and Sentinel related reads may use read POST
 Azure writes include `security alert update` (also `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create`.
 Generic `api` is policy-dependent and must not be allowlisted wholesale; `config init` and `setup hooks` change local files.
 Write previews are outside the read allowlist; named write execution needs profile write gates, human approval and `--execute`, plus confirmation for destructive operations.
-`api` sends ARM writes directly, and Graph and Log Analytics writes when the profile has `allowWrites`, unless `AZ_AXI_READ_ONLY=1`.
-Actions that create or return credentials are always refused.
+`api` sends writes directly to ARM, Graph and Log Analytics unless the profile sets `allowWrites: false` or `AZ_AXI_READ_ONLY=1` is set.
+Actions whose answer is a secret are refused unless the profile sets `showSecrets: true`.
 
 ### Help and failures
 
@@ -91,7 +91,8 @@ Output and errors are TOON on stdout; exit 0 means success (including empty resu
 | `PROVIDER_NOT_REGISTERED` | Ask an administrator to register the named provider. |
 | `RATE_LIMITED` | Honor the retry-after hint and narrow the query or timespan before retrying. |
 | `API_ERROR` | For malformed responses, inspect status, contentType and the bounded shape report, then check API compatibility and intercepting proxies. Reports contain types and safe key paths only, never response values. Otherwise follow the request hint for query semantics or throttling. |
-| `READ_ONLY`, `WRITES_DISABLED`, `SUBSCRIPTION_NOT_WRITABLE` | A write was attempted; return to the read plan instead of changing gates. |
+| `READ_ONLY`, `WRITES_DISABLED`, `SUBSCRIPTION_NOT_WRITABLE` | The profile or environment refuses this write. Return to the read plan instead of changing settings. |
+| `SECRETS_HIDDEN` | The answer would be a secret and the profile hides secrets. Nothing was sent. Do not change the setting yourself. |
 | Incomplete count, warning, failed exposure check | Narrow the query or deliberately increase its budget; partial success is not a clean negative finding. |
 
 ## Orientation
@@ -291,15 +292,16 @@ npx -y @knowttl/az-axi api POST /providers/Microsoft.ResourceGraph/resources --a
 
 ## Writes
 
-Named write leaves are disabled by default and read-only commands never change Azure state. The write leaves are `security alert update` (alias `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create` (destructive: one Deny rule, needs `--confirm <name>`).
+Without a setting, a profile can read and write, and Azure RBAC decides what the identity may change. A profile with `allowWrites: false`, or `AZ_AXI_READ_ONLY=1`, refuses every write. Read commands never change Azure state. The write leaves are `security alert update` (alias `defender alerts update`), `sentinel incident update`, `sentinel incident comment create`, `tag update`, and `network nsg rule create` (destructive: one Deny rule, needs `--confirm <name>`).
 
 - Every named write previews first (what would change, with the exact command to execute) and needs human approval on every invocation: never batch, chain, or pre-approve writes. Execution needs `--execute` (plus `--confirm`, `--if-match`, `--timeout`, `--no-wait` where documented).
-- `api` POST, PUT, PATCH and DELETE requests to ARM, Graph (`--resource graph`) or Log Analytics (`--resource logs`) are sent directly in one request, with no preview, `--confirm` or write log, and the service decides what the identity may change. ARM writes need no profile opt-in, and Graph and Log Analytics writes need the profile's `allowWrites`. Treat each as a live change.
-- The human owns write access; this skill does not describe how to enable it. Launch agents that must never write with `AZ_AXI_READ_ONLY=1`, which refuses every write including `api` writes.
+- `api` POST, PUT, PATCH and DELETE requests to ARM, Graph (`--resource graph`) or Log Analytics (`--resource logs`) are sent directly in one request, with no preview, `--confirm` or write log, and the service decides what the identity may change. Treat each as a live change.
+- The human owns write access and the profile settings. This skill does not describe how to change them. Launch agents that must never write with `AZ_AXI_READ_ONLY=1`, which refuses every write including `api` writes.
+- Secret values Azure returns (keys, connection strings, new passwords) are hidden as `***redacted***`, and an action whose answer is a secret is refused before sending, unless the human sets `showSecrets: true` in the profile. Write previews keep hiding them. Setting or removing a credential is an ordinary write.
 - See [write reference](../../docs/safety.md#writes) for selectors, close/classification rules, preview and no-op behavior, and ETag handling.
 
 ## Conventions
 
-- Output is TOON on stdout; errors are TOON too. When present, `help` lists next steps. Never log secrets: credential-bearing values are redacted, and secret/key child resources and actions are refused before retrieval.
+- Output is TOON on stdout, and errors are TOON too. When present, `help` lists next steps. Never log secrets: az-axi never shows its own credential, and secret values Azure returns stay hidden unless the profile shows them.
 - Exit codes: 0 success (including no-ops), 1 error, 2 usage error. See [output contract](../../docs/commands.md#behavior) for error categories and output controls.
 - Unknown flags are rejected by name: read the `help` line and retry once.

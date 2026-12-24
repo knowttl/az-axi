@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath, win32 } from "node:path";
 import { AxiError } from "axi-sdk-js";
 import { readPrivateFile, toolDirectory, writePrivateFile } from "./privateFile.js";
-import { registerSecret } from "./redact.js";
+import { registerSecret, type SecretMode } from "./redact.js";
 
 export type AuthMode = "az" | "token";
 export type Resource = "arm" | "logs" | "graph";
@@ -36,12 +36,14 @@ export interface Profile {
   workspaces?: Record<string, string>;
   tokenEnv?: Partial<Record<CredentialResource, string>>;
   description?: string;
-  /** Only ever set by hand-editing the config file; no az-axi command writes it. */
+  /** `false` refuses every write; absent or `true` lets Azure decide. Hand-edited only. */
   allowWrites?: boolean;
-  /** Management groups named writes may target. Hand-edited like allowWrites. */
+  /** When present, the only management groups named writes may target. Hand-edited like allowWrites. */
   writeManagementGroups?: string[];
-  /** Lets named writes target tenant-level scopes. Hand-edited like allowWrites. */
+  /** `false` refuses named writes at tenant-level scopes. Hand-edited like allowWrites. */
   writeTenant?: boolean;
+  /** `true` shows secret values Azure returns and allows actions that return them. Hand-edited only. */
+  showSecrets?: boolean;
 }
 
 export interface ConfigFile {
@@ -57,10 +59,12 @@ export interface ResolvedProfile extends Profile {
   source: "flag" | "env" | "config-default" | "implicit";
   configPath?: string;
   /**
-   * The subscriptions writes may target: copied from the config file BEFORE any
-   * --subscription flag override, so a flag can never widen them.
+   * When present, the only subscriptions named writes may target: copied from the
+   * profile BEFORE any --subscription flag override, so a flag can never widen them.
    */
-  writeSubscriptions: string[];
+  writeSubscriptions?: string[];
+  /** Run by Artium: settings Artium leaves out keep the rules of az-axi 0.1. */
+  hosted?: true;
 }
 
 export interface WriteStatus {
@@ -156,8 +160,10 @@ export function resolveProfile(flags: ProfileFlags = {}): ResolvedProfile {
     throw new AxiError("env profile has mixed or partial credential sources", "CONFIG_INVALID", ["Set AZ_AXI_TENANT_ID for ambient auth, or AZ_AXI_ARM_TOKEN for token auth"]);
   }
   if (envTenant || arm) {
+    const subscriptions = splitList(envSubscriptions);
     return applyOverrides({ name: "env", source: "env", auth: arm ? "token" : "az", tenantId: envTenant,
-      subscriptions: splitList(envSubscriptions), managementGroup: process.env.AZ_AXI_MANAGEMENT_GROUP, writeSubscriptions: [] }, flags);
+      subscriptions, managementGroup: process.env.AZ_AXI_MANAGEMENT_GROUP, showSecrets: showSecretsEnvironment(),
+      ...(subscriptions.length ? { writeSubscriptions: subscriptions } : {}), ...(hostedByArtium() ? { hosted: true } : {}) }, flags);
   }
   if (envSubscriptions || process.env.AZ_AXI_MANAGEMENT_GROUP) {
     throw new AxiError("env profile is missing its credential source", "CONFIG_INVALID", ["Set AZ_AXI_TENANT_ID or AZ_AXI_ARM_TOKEN, or select a file profile explicitly"]);
@@ -177,7 +183,7 @@ export function resolveProfile(flags: ProfileFlags = {}): ResolvedProfile {
   }
   if (config) throw new AxiError("no profiles are configured", "PROFILE_REQUIRED", ["Run `az-axi config init --name work --auth az`"]);
   return applyOverrides(
-    { name: "az", source: "implicit", auth: "az", writeSubscriptions: [] },
+    { name: "az", source: "implicit", auth: "az", showSecrets: showSecretsEnvironment(), ...(hostedByArtium() ? { hosted: true } : {}) },
     flags,
   );
 }
@@ -204,10 +210,17 @@ function fromEntry(
     );
   }
   validateProfile(name, entry);
+  const hosted = hostedByArtium();
   return applyOverrides(
-    { ...entry, name, source, configPath: path, writeSubscriptions: [...(entry.subscriptions ?? [])] },
+    { ...entry, name, source, configPath: path, ...(hosted ? { hosted } : {}),
+      ...(entry.subscriptions === undefined ? {} : { writeSubscriptions: [...entry.subscriptions] }) },
     flags,
   );
+}
+
+/** `$AZ_AXI_HOSTED`, which Artium sets on every run it hosts, keeps the 0.1 rules while a setting is absent. */
+export function hostedByArtium(): boolean {
+  return booleanEnvironment("AZ_AXI_HOSTED", true) === true;
 }
 
 /** Reject invalid fields before a reference can read a secret or acquire a token. */
@@ -217,7 +230,7 @@ export function validateProfile(name: string, profile: Profile): void {
   };
   if (!PROFILE_NAME.test(name)) fail("invalid profile name", "Use 1-64 letters, digits, dash or underscore, starting with a letter or digit");
   if (!profile || typeof profile !== "object" || Array.isArray(profile)) fail("must be an object", "Use a credential-standard profile");
-  const known = ["auth", "tenantId", "managementGroup", "subscriptions", "workspaces", "tokenEnv", "description", "allowWrites", "writeManagementGroups", "writeTenant", ...CREDENTIAL_RESOURCES.map((resource) => `${resource}Token`)];
+  const known = ["auth", "tenantId", "managementGroup", "subscriptions", "workspaces", "tokenEnv", "description", "allowWrites", "writeManagementGroups", "writeTenant", "showSecrets", ...CREDENTIAL_RESOURCES.map((resource) => `${resource}Token`)];
   for (const key of Object.keys(profile)) if (!known.includes(key)) fail(`unknown field '${key}'`, "Remove the field; secrets must use SecretRefs");
   for (const key of ["tenantId", "managementGroup", "description"] as const) {
     if (profile[key] !== undefined && typeof profile[key] !== "string") fail(`'${key}' must be a string`, "Fix the field type");
@@ -250,10 +263,11 @@ export function validateProfile(name: string, profile: Profile): void {
     (profile.allowWrites !== undefined && typeof profile.allowWrites !== "boolean") ||
     (profile.writeManagementGroups !== undefined && (!isStringArray(profile.writeManagementGroups) || profile.writeManagementGroups.some((name) => !MANAGEMENT_GROUP_NAME.test(name)))) ||
     (profile.writeTenant !== undefined && typeof profile.writeTenant !== "boolean") ||
-    (profile.allowWrites === true && !profile.subscriptions?.length && !profile.writeManagementGroups?.length && profile.writeTenant !== true)
+    (hostedByArtium() && profile.allowWrites === true && !profile.subscriptions?.length && !profile.writeManagementGroups?.length && profile.writeTenant !== true)
   ) {
     fail("has an invalid write configuration", "see README.md#writes");
   }
+  if (profile.showSecrets !== undefined && typeof profile.showSecrets !== "boolean") fail("'showSecrets' must be true or false", "Fix the field type");
 }
 
 const MANAGEMENT_GROUP_NAME = /^[A-Za-z0-9_().-]{1,90}$/;
@@ -279,32 +293,71 @@ function splitList(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+// A new switch set to the empty string is unset.
+function booleanEnvironment(name: string, emptyIsUnset = false): boolean | undefined {
+  const value = emptyIsUnset && process.env[name] === "" ? undefined : process.env[name];
+  if (value !== undefined && !/^(1|true|0|false)$/i.test(value)) throw new AxiError(`${name} must be 1, true, 0 or false`, "CONFIG_INVALID");
+  return value === undefined ? undefined : /^(1|true)$/i.test(value);
+}
+
 /** True when `$AZ_AXI_READ_ONLY` forces the whole process read-only. */
 export function readOnlyForced(): boolean {
-  const value = process.env.AZ_AXI_READ_ONLY;
-  if (value !== undefined && !/^(1|true|0|false)$/i.test(value)) throw new AxiError("AZ_AXI_READ_ONLY must be 1, true, 0 or false", "CONFIG_INVALID");
-  return /^(1|true)$/i.test(value ?? "");
+  return booleanEnvironment("AZ_AXI_READ_ONLY") === true;
+}
+
+/** `$AZ_AXI_SHOW_SECRETS` for profiles that come from the environment; file profiles use `showSecrets`. */
+function showSecretsEnvironment(): boolean | undefined {
+  return booleanEnvironment("AZ_AXI_SHOW_SECRETS", true);
+}
+
+export type WriteSettings = Pick<ResolvedProfile, "allowWrites" | "writeSubscriptions" | "writeManagementGroups" | "writeTenant" | "hosted">;
+
+/** The profile's read/write setting: `allowWrites: false` refuses writes, and a hosted profile keeps the 0.1 opt-in. */
+export function profileAllowsWrites(settings: Pick<WriteSettings, "allowWrites" | "hosted">): boolean {
+  return settings.hosted ? settings.allowWrites === true : settings.allowWrites !== false;
 }
 
 /**
- * Effective write status. Pass the subscriptions from the config file itself
+ * Effective write status. Pass the subscriptions from the profile itself
  * (`writeSubscriptions` on a resolved profile), never an overridden read scope.
  */
-export function writeStatus(
-  allowWrites: boolean | undefined,
-  writeSubscriptions: readonly string[],
-  wider: { writeManagementGroups?: readonly string[]; writeTenant?: boolean } = {},
-): WriteStatus {
+export function writeStatus(settings: WriteSettings): WriteStatus {
   if (readOnlyForced()) return { enabled: false, label: "disabled (AZ_AXI_READ_ONLY)" };
-  if (allowWrites !== true) return { enabled: false, label: "disabled (default)" };
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  const parts = [
-    ...(writeSubscriptions.length ? [plural(writeSubscriptions.length, "subscription", "subscriptions")] : []),
-    ...(wider.writeManagementGroups?.length ? [plural(wider.writeManagementGroups.length, "management group", "management groups")] : []),
-    ...(wider.writeTenant === true ? ["the tenant"] : []),
+  if (settings.hosted) {
+    if (settings.allowWrites !== true) return { enabled: false, label: "disabled (default)" };
+    const parts = [
+      ...(settings.writeSubscriptions?.length ? [plural(settings.writeSubscriptions.length, "subscription", "subscriptions")] : []),
+      ...(settings.writeManagementGroups?.length ? [plural(settings.writeManagementGroups.length, "management group", "management groups")] : []),
+      ...(settings.writeTenant === true ? ["the tenant"] : []),
+    ];
+    if (parts.length === 0) return { enabled: false, label: "disabled (invalid configuration)" };
+    return { enabled: true, label: `ENABLED for ${parts.join(", ")}` };
+  }
+  if (!profileAllowsWrites(settings)) return { enabled: false, label: settings.allowWrites === false ? "disabled (allowWrites: false)" : "disabled (default)" };
+  const limits = [
+    ...(settings.writeSubscriptions ? [plural(settings.writeSubscriptions.length, "subscription", "subscriptions")] : []),
+    ...(settings.writeManagementGroups ? [plural(settings.writeManagementGroups.length, "management group", "management groups")] : []),
+    ...(settings.writeTenant === false ? ["no tenant scope"] : []),
   ];
-  if (parts.length === 0) return { enabled: false, label: "disabled (invalid configuration)" };
-  return { enabled: true, label: `ENABLED for ${parts.join(", ")}` };
+  return { enabled: true, label: limits.length ? `ENABLED, named writes limited to ${limits.join(", ")}` : "ENABLED (Azure decides)" };
+}
+
+/** Whether secret values Azure returns are shown, and actions that return them allowed. */
+export function secretsShown(profile: Pick<ResolvedProfile, "showSecrets">): boolean {
+  return profile.showSecrets === true;
+}
+
+/** How this profile prints secret values Azure returns. */
+export function secretModeOf(profile: Pick<ResolvedProfile, "showSecrets" | "hosted">): SecretMode {
+  return profile.showSecrets === true ? "shown" : profile.hosted && profile.showSecrets === undefined ? "legacy" : "hidden";
+}
+
+/** The mode before a profile is selected: a hosted run keeps 0.1 output. */
+export function defaultSecretMode(): SecretMode {
+  // An invalid switch fails every command, also one that uses a file profile.
+  showSecretsEnvironment();
+  return hostedByArtium() ? "legacy" : "hidden";
 }
 
 export function tokenEnvFor(profile: Profile, resource: CredentialResource): string {

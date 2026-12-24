@@ -13,7 +13,9 @@ import {
   SECRET_PARAMETER_ACTIONS,
   assertReadOnlyBoundary,
   classifyRequest,
+  inspectRequest,
   type RequestClass,
+  type RequestInspection,
 } from "../src/lib/policy.js";
 import { COMMANDS, assertEffectAllows, runWithEffect, type Effect } from "../src/lib/registry.js";
 
@@ -209,18 +211,46 @@ describe("classifyRequest canonical spellings and bodies", () => {
   it.each([
     ["graph", "POST", "/v1.0/applications/a/microsoft.graph.addPassword"],
     ["graph", "POST", "/v1.0/applications/a/addPassword()"],
+    ["logs", "POST", "/v1/workspaces/w/microsoft.operationalinsights.listKeys"],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/LISTKEYS/"],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/list%4Beys"],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/listKeys."],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/listKeys,"],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/listKeys%20"],
+    ["arm", "POST", "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/a/listKeys%2C%20."],
+  ] as const)("%s %s %s returns a secret", (resource, method, path) => {
+    expect(classifyRequest({ resource, method, path })).toBe("secret");
+  });
+
+  it.each(["list,", "list.", "list()", "list%2c", "list%2C", "list;a=1"])("counts a Web App %s action as a credential route", (action) => {
+    expect(classifyRequest({ resource: "arm", method: "POST", path: `/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app1/config/appsettings/${action}` })).toBe("secret");
+  });
+
+  it("counts a Function key PUT spelled keys, as a credential route", () => {
+    expect(inspectRequest({ resource: "arm", method: "PUT", path: "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app1/functions/f1/keys,/k1" }))
+      .toEqual({ cls: "write", credential: "returns" });
+  });
+
+  it("reads a Graph or Log Analytics secret only as the last segment with no credential in the body", () => {
+    expect(inspectRequest({ resource: "logs", method: "POST", path: "/v1/workspaces/w/listKeys" })).toEqual({ cls: "read", credential: "returns" });
+    expect(inspectRequest({ resource: "graph", method: "POST", path: "/v1.0/users/listKeys/someWriteAction" })).toEqual({ cls: "write", credential: "returns" });
+    expect(inspectRequest({ resource: "graph", method: "POST", path: "/v1.0/users/u1/listKeys", body: { passwordCredentials: [{}] } }))
+      .toEqual({ cls: "write", credential: "returns" });
+  });
+
+  it.each([
     ["graph", "POST", "/v1.0/applications/a/MICROSOFT.GRAPH.ADDKEY()"],
     ["graph", "POST", "/beta/trustFramework/keySets/k/uploadPkcs12"],
-    ["logs", "POST", "/v1/workspaces/w/microsoft.operationalinsights.listKeys"],
-  ] as const)("%s %s %s is a credential action", (resource, method, path) => {
-    expect(classifyRequest({ resource, method, path })).toBe("secret");
+  ] as const)("%s %s %s only sets a credential", (resource, method, path) => {
+    expect(inspectRequest({ resource, method, path })).toEqual({ cls: "write", credential: "sets" });
+    expect(classifyRequest({ resource, method, path })).toBe("write");
   });
 
   it("finds Graph credential fields at any depth and leaves ARM bodies as they were", () => {
     const body = { properties: [{ osProfile: { passwordProfile: {} } }] };
-    expect(classifyRequest({ resource: "graph", method: "PATCH", path: "/v1.0/users/u", body })).toBe("secret");
-    expect(classifyRequest({ resource: "logs", method: "POST", path: "/v1/workspaces/w/x", body })).toBe("secret");
-    expect(classifyRequest({ resource: "arm", method: "PATCH", path: "/subscriptions/s/resourceGroups/rg", body })).toBe("write");
+    expect(inspectRequest({ resource: "graph", method: "PATCH", path: "/v1.0/users/u", body })).toEqual({ cls: "write", credential: "sets" });
+    expect(inspectRequest({ resource: "logs", method: "POST", path: "/v1/workspaces/w/x", body })).toEqual({ cls: "write", credential: "sets" });
+    expect(inspectRequest({ resource: "arm", method: "PATCH", path: "/subscriptions/s/resourceGroups/rg", body })).toEqual({ cls: "write" });
   });
 
   it("classifies a Graph batch by its most severe part", () => {
@@ -229,6 +259,74 @@ describe("classifyRequest canonical spellings and bodies", () => {
     expect(classifyRequest(batch({ id: "1", method: "GET", url: "/me" }, { id: "2", method: "PATCH", url: "/users/u", body: {} }))).toBe("write");
     expect(classifyRequest(batch({ id: "1", method: "DELETE", url: "/groups/g" }))).toBe("destructive");
     expect(classifyRequest(batch({ id: "1", method: "POST", url: "/applications/a/addPassword" }))).toBe("secret");
+  });
+
+  it("marks a batch that returns a secret in any part, else one that sets a credential", () => {
+    const batch = (...parts: unknown[]) => inspectRequest({ resource: "graph", method: "POST", path: "/v1.0/$batch", body: { requests: parts } });
+    const sets = { id: "1", method: "POST", url: "/users/u/changePassword", body: {} };
+    const returns = { id: "2", method: "POST", url: "/applications/a/addPassword", body: {} };
+    expect(batch(sets)).toEqual({ cls: "write", credential: "sets" });
+    expect(batch(sets, returns)).toEqual({ cls: "write", credential: "returns" });
+    expect(batch(returns, sets)).toEqual({ cls: "write", credential: "returns" });
+    expect(batch({ id: "3", method: "DELETE", url: "/groups/g" }, sets)).toEqual({ cls: "destructive", credential: "sets" });
+  });
+
+  it("accepts only the documented batch fields, in their exact spelling", () => {
+    const graph = (body: unknown) => () => inspectRequest({ resource: "graph", method: "POST", path: "/v1.0/$batch", body });
+    const logs = (body: unknown) => () => inspectRequest({ resource: "logs", method: "POST", path: "/v1/$batch", body });
+    const part = { id: "1", method: "GET", url: "/me", headers: { accept: "application/json" }, dependsOn: [] };
+    expect(graph({ requests: [part] })).not.toThrow();
+    expect(logs({ requests: [{ id: "1", method: "POST", path: "/query", workspace: "w", headers: {}, body: {} }] })).not.toThrow();
+    for (const body of [
+      { requests: [part], passwordProfile: {} },
+      { Requests: [part] },
+      { requests: [{ ...part, URL: "/applications/a/addPassword" }] },
+      { requests: [{ ...part, passwordProfile: {} }] },
+      { requests: [{ ...part, path: "/me" }] },
+    ]) {
+      expect(graph(body)).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    }
+    expect(logs({ requests: [{ id: "1", method: "GET", url: "/x", path: "/query" }] })).toThrowError(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+  });
+});
+
+describe("inspectRequest sorts every credential action", () => {
+  const FUNCTION_KEY = `${RG}/providers/Microsoft.Web/sites/app1/host/default/functionKeys/key1`;
+  it.each<[Resource, string, string, RequestInspection]>([
+    // existing secrets: reading them changes nothing
+    ["arm", "POST", `${STORAGE}/listKeys`, { cls: "read", credential: "returns" }],
+    ["arm", "POST", `${STORAGE}/listAccountSas`, { cls: "read", credential: "returns" }],
+    ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/config/appsettings/list`, { cls: "read", credential: "returns" }],
+    ["arm", "POST", `${RG}/providers/Microsoft.OperationalInsights/workspaces/w/sharedKeys`, { cls: "read", credential: "returns" }],
+    ["arm", "POST", `${RG}/providers/Microsoft.Web/sites/app1/publishxml`, { cls: "read", credential: "returns" }],
+    ["graph", "POST", "/v1.0/servicePrincipals/s/getPasswordSingleSignOnCredentials", { cls: "read", credential: "returns" }],
+    // new secrets: minting one changes state
+    ["arm", "POST", `${STORAGE}/regenerateKey`, { cls: "write", credential: "returns" }],
+    ["arm", "POST", `${STORAGE}/localUsers/user1/regeneratePassword`, { cls: "write", credential: "returns" }],
+    ["arm", "POST", `${RG}/providers/Microsoft.Compute/disks/disk1/beginGetAccess`, { cls: "write", credential: "returns" }],
+    ["arm", "POST", `${RG}/providers/Microsoft.Search/searchServices/search1/createQueryKey/key1`, { cls: "write", credential: "returns" }],
+    ["arm", "PUT", FUNCTION_KEY, { cls: "write", credential: "returns" }],
+    ["graph", "POST", "/v1.0/applications/a/addPassword", { cls: "write", credential: "returns" }],
+    ["graph", "POST", "/v1.0/users/u/authentication/temporaryAccessPassMethods", { cls: "write", credential: "returns" }],
+    ["graph", "POST", "/v1.0/users/u/authentication/methods/m/resetPassword", { cls: "write", credential: "returns" }],
+    // set or remove a credential and return none
+    ["graph", "DELETE", "/v1.0/users/u/authentication/temporaryAccessPassMethods/t", { cls: "destructive", credential: "sets" }],
+    ["graph", "POST", "/v1.0/me/changePassword", { cls: "write", credential: "sets" }],
+    ["graph", "POST", "/v1.0/applications/a/federatedIdentityCredentials", { cls: "write", credential: "sets" }],
+    ["graph", "DELETE", "/v1.0/applications/a/federatedIdentityCredentials/f", { cls: "destructive", credential: "sets" }],
+    ["graph", "POST", "/v1.0/applications/a/addKey", { cls: "write", credential: "sets" }],
+    ["graph", "POST", "/v1.0/servicePrincipals/s/addTokenSigningCertificate", { cls: "write", credential: "sets" }],
+    ["graph", "POST", "/v1.0/servicePrincipals/s/createPasswordSingleSignOnCredentials", { cls: "write", credential: "sets" }],
+    ["graph", "PUT", "/v1.0/servicePrincipals/s/synchronization/secrets", { cls: "write", credential: "sets" }],
+    ["graph", "POST", "/beta/trustFramework/keySets/k/uploadSecret", { cls: "write", credential: "sets" }],
+    ["graph", "POST", "/beta/trustFramework/keySets/k/uploadCertificate", { cls: "write", credential: "sets" }],
+  ])("%s %s %s", (resource, method, path, expected) => {
+    expect(inspectRequest({ resource, method, path })).toEqual(expected);
+  });
+
+  it("finds an inline federated identity credential in a body as a credential it sets", () => {
+    const body = { displayName: "app", federatedIdentityCredentials: [{ issuer: "x" }] };
+    expect(inspectRequest({ resource: "graph", method: "POST", path: "/v1.0/applications", body })).toEqual({ cls: "write", credential: "sets" });
   });
 });
 
@@ -353,7 +451,7 @@ describe("command effect registry", () => {
 });
 
 function profile(overrides: Partial<ResolvedProfile> = {}): ResolvedProfile {
-  return { name: "test", source: "implicit", auth: "token", writeSubscriptions: [], ...overrides };
+  return { name: "test", source: "implicit", auth: "token", ...overrides };
 }
 
 describe("read-only boundary and gates", () => {
@@ -375,11 +473,12 @@ describe("read-only boundary and gates", () => {
   );
 
   it.each(CLASSIFICATION.filter(([, , , cls]) => cls === "write" || cls === "destructive"))(
-    "the gates block %s %s %s on a default profile with WRITES_DISABLED",
+    "the gates block %s %s %s on a profile with allowWrites: false, and a default profile reaches the dry run",
     (resource, method, path, cls) => {
-      expect(() => enforceGates(profile(), { resource, method, path }, cls)).toThrowError(
+      expect(() => enforceGates(profile({ allowWrites: false }), { resource, method, path }, cls)).toThrowError(
         expect.objectContaining({ code: "WRITES_DISABLED" }),
       );
+      expect(enforceGates(profile(), { resource, method, path }, cls)).toBe(false);
     },
   );
 
@@ -400,16 +499,16 @@ describe("read-only boundary and gates", () => {
     }
   });
 
-  it("never tells an agent how to enable writes", () => {
+  it("names the setting that refuses writes", () => {
     let error: AxiError | undefined;
     try {
-      enforceGates(profile(), { resource: "arm", method: "DELETE", path: STORAGE }, "destructive");
+      enforceGates(profile({ allowWrites: false }), { resource: "arm", method: "DELETE", path: STORAGE }, "destructive");
     } catch (err) {
       error = err as AxiError;
     }
     const text = [error?.message, ...(error?.suggestions ?? [])].join("\n");
     expect(text).toContain("README.md#writes");
-    expect(text).not.toMatch(/allowWrites|AZ_AXI_READ_ONLY|config file|--execute/i);
+    expect(text).toContain("allowWrites: false");
   });
 });
 

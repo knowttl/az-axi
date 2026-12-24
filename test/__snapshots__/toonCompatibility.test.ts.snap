@@ -13,6 +13,7 @@ properties:
   message: "first\\nsecond"
   password: ***redacted***
 values: []
+secretsHidden: "Secret values in this answer are hidden as ***redacted***. A human can set showSecrets: true in the profile, or AZ_AXI_SHOW_SECRETS=1 for an environment profile, to show them"
 "
 `;
 

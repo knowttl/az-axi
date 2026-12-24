@@ -93,25 +93,78 @@ Unknown versions, handlers and operations never become reads based on a verb or 
 
 ### Writes
 
-**Named write commands are disabled by default, including previews.**
-A human must hand-edit the intended profile with `"allowWrites": true` and at least one write scope: a non-empty `subscriptions` list, `writeManagementGroups` or `writeTenant`.
+**Without a setting, a profile can read and write, and Azure RBAC decides what the identity may change.**
+az-axi acts as a proxy for the identity's own access and does not add a permission model of its own.
+A human who wants a profile that never writes hand-edits it with `"allowWrites": false`, or sets `AZ_AXI_READ_ONLY=1` in the agent's environment, which always wins.
 Find the file with `az-axi config path`.
-Enabling named writes requires a valid profile edit outside az-axi.
+Changing these settings requires a profile edit outside az-axi.
+The scope lists `subscriptions`, `writeManagementGroups` and `writeTenant: false` are optional extra restrictions for named writes.
+A list that is absent restricts nothing, and a list that is present keeps its meaning, so an empty `writeManagementGroups` refuses every management group.
+Removing access in Azure RBAC is the recommended way to narrow what a profile can change.
 For direct requests to ARM, Graph and Log Analytics, see [REST passthrough writes](#rest-passthrough-writes).
 Named writes target ARM.
-The `api` passthrough also sends Graph and Log Analytics writes when the profile has `allowWrites`, and the service decides what the identity may change.
-Recognized credential-returning actions are blocked before authentication on every path, including `api`.
+Previews, `--execute`, `--confirm`, ETag checks, the write log and outcome reporting stay the same.
+A 401 or 403 answer to a write in Azure's own error shape is reported as `result: failed` with the service's reason, and nothing was changed.
+Another 401 or 403 answer, such as a proxy's page, makes no such claim.
+Every named write sends one write request, so no earlier step of the same command can have changed something.
+
+#### Secrets Azure returns
+
+Secret values in an answer, such as keys, connection strings, SAS tokens and new passwords, are replaced with `***redacted***` by default.
+Text under a field whose name contains a secret word, such as `password`, `token` or `publicKey`, is hidden, as in 0.1.
+An object or a list under a field whose name ends in a secret word, such as `clientSecret` or `connectionStrings`, is hidden, while empty values and `null` stay.
+A number is hidden only under a real secret name that ends in a singular secret word, such as `adminPassword`, and a flag or `null` is never a secret.
+Names that only describe a secret hide no object or number, so `disablePasswordAuthentication`, `secretPermissions`, `hasSecrets`, `secretName` and `maxTokens` stay visible.
+A describing word right before the secret word keeps any value readable, so `next_token`, `prevToken`, `sync_token` and `has_password` stay visible.
+A write's own secrets, tag values under a secret name, are hidden where Azure's answer holds one as a whole value and as a whole word in that write's error, never inside other text or in field names, and without the `secretsHidden` line.
+Text that holds `token=`, `sig=`, `AccountKey=`, `SharedAccessKey=`, `Password=` or `Pwd=` with a value is hidden, unless the value is exactly `***redacted***`, optionally quoted.
+A `value` is hidden when its record is a Key Vault secret (an `id` with `/secrets/`), a `kubeconfigs` entry, an automation variable with `isEncrypted: true` or an App Service connection string (a `type` such as `SQLAzure`), while an ordinary `{name, value}` pair stays.
+Text that is too long for the answer is cut only after its secrets are hidden, so no part of one is left at the cut, and a text that holds one is hidden whole as with `--full`.
+In a hosted run that leaves `showSecrets` out, only the tool's own credential is hidden before the cut.
+`api --raw` hides the tool's own credential before the text is cut.
+With secret values hidden, raw text that parses as JSON, or as one JSON value per line with or without a byte order mark, hides by field, and any other text hides `"name": "value"` and `name=value` pairs with secret names, `Authorization` headers, `sig=` values, key blocks, JWTs and XML attributes and elements with secret names, and keeps the rest of the text.
+A 401 or 403 answer to a write keeps its status in the message when the reason Azure gave holds a secret, and a reason is hidden before it is cut.
+The answer then carries one `secretsHidden` line that names the setting that shows them.
+The line appears only when a hidden value is still in the printed answer, not when a field selection or a row limit dropped it, and not when Azure itself returned the text `***redacted***`.
+An action whose answer is a secret, for example `listKeys`, `regenerateKey`, a new application password or a Temporary Access Pass, is refused with `SECRETS_HIDDEN` before anything is sent.
+A human can set `"showSecrets": true` on a file profile, or `AZ_AXI_SHOW_SECRETS=1` for an environment profile, and Azure's permissions then decide and the values are shown in read results and the results of executed writes.
+A write preview always hides secret values and never carries the `secretsHidden` line, whatever the setting says, because the setting would not show them there.
+The caller's own input echoed in an answer keeps hiding secret values with the setting on.
+`showSecrets` is never a command-line flag.
+Setting, rotating or removing a credential without getting a secret back, such as `addKey`, a federated identity credential or `changePassword`, is an ordinary write.
+az-axi's own credential, tokens and session are never shown with the setting on or off, also not URL-encoded with escapes in any letter case or with RFC 3986 escapes, JSON-escaped, with `/` written as `\/`, or as base64 or base64url text, and credentials are never accepted as command-line values.
+Named commands never call actions that return a secret, and `resource show` still refuses credential-bearing child resources.
+Key Vault and storage commands show only safe fields because the endpoints they call never return secret values.
+
+#### Hosted by Artium
+
+Artium sets `AZ_AXI_HOSTED=1` on every run it hosts, and that variable is the only hosted marker.
+An empty `AZ_AXI_HOSTED` or `AZ_AXI_SHOW_SECRETS` is unset, and an invalid one fails every command except `--help` and `--version`, also one that uses a file profile.
+A hosted run prints the 0.1 help wherever the new text would not hold there.
+A profile's name does not make it hosted, and the marker applies to file, environment and implicit profiles alike.
+In a hosted run a setting that is absent keeps the 0.1 rules.
+Named writes need `allowWrites: true` and a scope the profile names, and `allowWrites: true` without any scope fails with `CONFIG_INVALID`.
+Graph and Log Analytics `api` writes need `allowWrites: true`, and ARM `api` writes are sent as before.
+While `showSecrets` is absent, every request that sets or returns a credential is refused with `READ_ONLY`, and answers, raw text included, are printed exactly as 0.1 printed them, without the `secretsHidden` line, apart from the tool's own credential, which is always hidden.
+`config list`, `config init` and `doctor` show the 0.1 write labels.
+`showSecrets: false` hides secret values with the rules above, and `showSecrets: true` shows them.
+
+#### Request classification
+
+Recognized secret-returning actions are classified before authentication on every path, including `api`.
 The classifier also treats POST actions as secret when the final path segment starts with `list`, `regenerate`, `generate`, `get`, `retrieve`, `rotate` or `reset` and ends with `key`, `secret`, `credential`, `password` or `token` (singular or plural), or `sas`, with letters, digits or underscores allowed between the prefix and suffix.
-This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`.
+This includes actions matching the pattern that return no credentials, such as API Management `regeneratePrimaryKey`, which therefore also needs `showSecrets`.
 ARM POST actions under an App Service site or slot whose final path segment is `list` are also treated as credential-returning.
+Action names are compared after trailing dots, commas, spaces, `()` and `;` parameters are removed and percent escapes are decoded, so `list,`, `list%2c` and `keys,` count too.
+On Graph and Log Analytics a secret action is a read only when it is the last path segment and the body has no credential field, and any other request that names one is a write that `allowWrites: false` and `AZ_AXI_READ_ONLY=1` refuse.
 The policy classifies Azure Functions function and host key PUTs as secret and allows App Service app-settings and connection-string PUTs under the ordinary passthrough rules.
 The [request policy](../src/lib/policy.ts) owns classification and the secret/destructive action lists.
 
 For named write or destructive commands, gates run in order:
 
 1. The [read-only override](configuration.md#environment-variables) blocks previews and execution.
-2. The profile must permit writes.
-3. The target must be in a scope the config file names: a subscription in `subscriptions`, a management group in `writeManagementGroups`, or any tenant-level scope when `writeTenant` is `true`. Flags and environment cannot widen these lists.
+2. The profile must not set `allowWrites: false`.
+3. When the config file names a scope list, the target must be in it: a subscription in `subscriptions`, a management group in `writeManagementGroups`, and no tenant-level scope when `writeTenant` is `false`. Flags and environment cannot widen these lists.
 4. Without `--execute`, return a dry run without sending a write.
 5. Destructive execution also requires `--confirm <resource-name>` matching the percent-decoded name exactly; destructive POST actions use the name before the action segment.
 6. Execute only after these checks pass.
@@ -121,7 +174,7 @@ Prefer PIM-eligible roles with temporary activation over standing Owner or Contr
 For agents, use the [approval hook](#agent-approval-hook) and review the named command's preview before approving execution.
 The agent supplies the CLI flags.
 
-The following example previews a tag merge on a write-enabled profile:
+The following example previews a tag merge:
 
 ```sh
 az-axi tag update --profile work -s '<subscription-id>' --resource-id '<resource-ARM-id>' --operation merge --tags env=prod
@@ -156,9 +209,8 @@ Concurrency checks require an isolated NSG; offline tests do not establish live 
 #### REST passthrough writes
 
 `api` dispatches ARM, Graph and Log Analytics writes directly with the supplied method, path, body and `--resource`, using the selected Azure identity's permissions.
-An ARM write bypasses profile opt-in, subscription allowlists, previews, current-state reads, no-op checks and write journaling, as before.
-A Graph or Log Analytics write needs the profile's existing `allowWrites: true` and otherwise bypasses the same steps.
-The owner has not decided whether writes are on by default, so this is held as one line, `API_WRITES_NEED_ALLOW_WRITES` in the [gates](../src/lib/gates.ts), to change when that decision is made.
+A write follows the same read/write setting as named writes, so `allowWrites: false` and `AZ_AXI_READ_ONLY=1` refuse it.
+It bypasses subscription lists, previews, current-state reads, no-op checks and write journaling, as before.
 `--execute`, `--confirm`, `--timeout` and `--no-wait` return `UNKNOWN_FLAG` on `api`.
 `--if-match <etag>` sends an `If-Match` header only for classified writes.
 If `api` reports `PRECONDITION_FAILED`, GET the resource again and review its current state and ETag before retrying.
@@ -173,17 +225,16 @@ The passthrough applies these access checks before authentication:
 
 1. The [read-only override](configuration.md#environment-variables) refuses classified writes with `WRITES_DISABLED`.
    Recognized read-only POST queries remain available.
-2. Recognized credential-returning actions are refused with `READ_ONLY`.
-3. Graph and Log Analytics writes that create, store or return a credential are refused with `READ_ONLY`: app and service principal passwords, keys and signing certificates, federated identity credentials, password changes, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), Temporary Access Passes, key listings and `reset`/`generate`-style credential actions.
-   A body with `passwordCredentials`, `keyCredentials`, `passwordProfile` or their singular forms at any depth is refused the same way.
-   Credential routes stay blocked until the owner decides how tools treat secrets.
-4. A Graph or Log Analytics `$batch` is as severe as its most severe part, and every part goes through the same classification.
-   A batch that cannot be read completely, for example one whose part has no method, an absolute URL or a non-JSON body, is refused with `VALIDATION_ERROR`.
-5. A Graph or Log Analytics write needs the profile's `allowWrites: true`, refused otherwise with `WRITES_DISABLED`.
+2. A profile with `allowWrites: false` refuses classified writes with `WRITES_DISABLED`.
+3. An action whose answer is a secret is refused with `SECRETS_HIDDEN` unless the profile shows secrets: recognized key, secret and credential listings, `regenerate`/`generate`-style actions, managed disk `beginGetAccess`, Azure Functions key PUTs, Graph `addPassword`, Temporary Access Pass creation and `resetPassword`, and Log Analytics key listings.
+4. Graph and Log Analytics writes that only set or remove a credential are ordinary writes: keys and signing certificates, federated identity credentials, password changes, password single sign-on credentials, provisioning secrets, trust framework key uploads (`uploadSecret`, `uploadPkcs12`, `uploadCertificate`), and bodies with `passwordCredentials`, `keyCredentials` or `passwordProfile` at any depth.
+5. A Graph or Log Analytics `$batch` is as severe as its most severe part, and every part goes through the same classification, so a part that returns a secret makes the whole batch need `showSecrets`.
+   A batch that cannot be read completely is refused with `VALIDATION_ERROR`, for example one with a field outside the documented batch fields, a part with no method, an absolute URL or a non-JSON body.
 
 Every path, for `api`, named commands and their gates, is read one way.
 Each segment is decoded once and compared without case, and actions also drop a `microsoft.<service>.` namespace prefix and trailing parentheses, so `microsoft.graph.addPassword()` is `addPassword`.
 Double slashes, `.` and `..` segments, encoded slashes, control characters and a segment still percent-encoded after one decode are refused with `VALIDATION_ERROR` before the URL is built.
+An absolute URL with a user name or password, or with control characters or spaces in its host part, is refused the same way.
 The client builds the URL from that same reading, so a scope gate and the request cannot disagree about the subscription or management group.
 
 Tokens are sent only to the selected resource's HTTPS host.
@@ -203,10 +254,12 @@ Outcomes include target, status, available request/correlation IDs, duration and
 
 Attempted dispatched named writes, including failures, append JSON Lines metadata to `$XDG_STATE_HOME/az-axi/writes.log` (default `~/.local/state/az-axi/writes.log`), overridden by `AZ_AXI_WRITE_LOG`.
 On Windows the default is `%LOCALAPPDATA%\az-axi\writes.log`; XDG variables are ignored.
-The log includes time, profile, identity, request class, method, URL, available request/correlation IDs, HTTP status and outcome, excluding bodies and headers.
+The log includes time, profile, identity, request class, method, URL, available request/correlation IDs, HTTP status, outcome and `sent`, excluding bodies and headers.
+`sent` is `true` once the write request was handed to the network.
+A failure before that, such as a refused gate or a failed state read, is logged with `sent: false` and reported as `result: write not sent`, so nothing was changed.
 Token-mode identity is recorded as unavailable without decoding the token.
 New log files/directories use user-only permissions where supported.
-Dry runs, no-ops and failures before dispatch are not logged.
+Dry runs, no-ops and refusals before `--execute` starts are not logged.
 `--no-wait` logs acceptance.
 If logging fails, verify the target before retrying because the write may have succeeded.
 
@@ -225,7 +278,8 @@ Request failures use the normal error contract.
 
 ### Agent approval hook
 
-For read-only agent sessions, set `AZ_AXI_READ_ONLY=1` in the agent's environment; it refuses `api` writes too.
+For agent sessions that must never write, set `AZ_AXI_READ_ONLY=1` in the agent's environment.
+It refuses `api` writes too.
 For Claude Code sessions intended to execute writes, install the packaged [Bash approval hook](../scripts/claude-guard.mjs):
 
 ```sh

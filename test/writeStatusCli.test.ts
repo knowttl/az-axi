@@ -14,7 +14,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "az-axi-status-"));
   writePrivateFile(join(dir, "config.json"), JSON.stringify({ defaultProfile: "writer", version: 1, profiles: {
-    reader: { auth: "token", subscriptions: [SUB] }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
+    reader: { auth: "token", subscriptions: [SUB], allowWrites: false }, writer: { auth: "token", allowWrites: true, subscriptions: [SUB] },
   } }));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -36,13 +36,13 @@ describe("built dashboard and doctor write status, offline only", () => {
   it.each(["false", "1", "true", "0"])("shows the effective write status and immutable write scope with read-only=%s", (readOnly) => {
     const forced = readOnly === "1" || readOnly === "true";
     const home = cli(["home", "--profile", "writer", "--subscription", "00000000-0000-0000-0000-000000000021"], readOnly);
-    expect(home).toMatchObject({ writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "ENABLED for 1 subscription",
+    expect(home).toMatchObject({ writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "ENABLED, named writes limited to 1 subscription",
       writeSubscriptions: [SUB], readOnly: { set: true, forced }, writeLog: join(dir, "writes.log") });
     const doctor = cli(["doctor"], readOnly);
     expect(doctor).toMatchObject({ readOnly: { set: true, forced }, writeLog: join(dir, "writes.log") });
     expect(doctor.profiles).toEqual([
-      expect.objectContaining({ name: "reader", writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "disabled (default)", writeSubscriptions: "(none)" }),
-      expect.objectContaining({ name: "writer", writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "ENABLED for 1 subscription", writeSubscriptions: SUB }),
+      expect.objectContaining({ name: "reader", writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "disabled (allowWrites: false)", writeSubscriptions: "(none)" }),
+      expect.objectContaining({ name: "writer", writes: forced ? "disabled (AZ_AXI_READ_ONLY)" : "ENABLED, named writes limited to 1 subscription", writeSubscriptions: SUB }),
     ]);
     expect(JSON.stringify([home.help, doctor.help])).not.toContain("allowWrites");
   });

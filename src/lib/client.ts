@@ -5,12 +5,12 @@ import { AxiError } from "axi-sdk-js";
 import { KqlError, responseDiagnostics, responseInvalid, type KqlDiagnostic } from "./errors.js";
 import { resolveCredential } from "./auth.js";
 import { tokenEnvFor, type Resource, type ResolvedProfile } from "./config.js";
-import { API_WRITES_NEED_ALLOW_WRITES, assertNotReadOnlyForced, assertProfileAllowsWrites, enforceGates, type GateOptions } from "./gates.js";
-import { assertReadOnlyBoundary, classifyRequest, type RequestClass, type RequestShape } from "./policy.js";
+import { assertCredentialAllowed, assertPassthroughWriteAllowed, enforceGates, type GateOptions } from "./gates.js";
+import { inspectRequest, type RequestInspection, type RequestShape } from "./policy.js";
 import { canonicalSegments } from "./requestPath.js";
 import { assertEffectAllows } from "./registry.js";
 import { workspaceCustomerIdCommand } from "./queries.js";
-import { REDACTED } from "./redact.js";
+import { cutBeforeMark, hideCallerWords, hideVendorReason, REDACTED, redactText } from "./redact.js";
 import { packageInfo } from "./version.js";
 import { formatFlagValue, quoteFlagValue } from "./shell.js";
 
@@ -35,6 +35,10 @@ export interface RequestOptions extends GateOptions {
   /** Return the response text instead of parsed JSON. */
   raw?: boolean;
   signal?: AbortSignal;
+  /** Set to true the moment the request is handed to the network. */
+  handoff?: { sent: boolean };
+  /** Secrets the caller sent, hidden in Azure's reason before it is cut. */
+  callerSecrets?: readonly string[];
 }
 
 export interface ApiResponse<T> {
@@ -90,6 +94,12 @@ export function buildUrl(options: RequestOptions): string {
   // The URL parser would fold dot segments and leading slashes, so the raw
   // path is checked first, with the same reading every gate uses.
   canonicalSegments(/^[a-z][a-z0-9+.-]*:\/\//i.test(options.path) ? options.path : `/${options.path.replace(/^\/(?!\/)/, "")}`);
+  // The URL parser drops tabs and line breaks, so an authority holding one could name another host than it shows.
+  if (/[\x00-\x20\x7f]/.test(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(options.path)?.[1] ?? "")) {
+    throw new AxiError("refusing a URL with control characters or spaces in its host part", "VALIDATION_ERROR", [
+      "Pass a path from the host root, for example /subscriptions",
+    ]);
+  }
   let url: URL;
   try {
     url = /^[a-z][a-z0-9+.-]*:\/\//i.test(options.path)
@@ -100,8 +110,13 @@ export function buildUrl(options: RequestOptions): string {
       "Pass a path from the host root, for example /subscriptions",
     ]);
   }
+  if (url.username || url.password) {
+    throw new AxiError("refusing a URL with a user name or password in it", "VALIDATION_ERROR", [
+      "Remove the user name and password, az-axi sends its own credential",
+    ]);
+  }
   // The bearer token must only ever go to the host it was minted for.
-  if (url.protocol !== "https:" || url.host !== host || url.username || url.password) {
+  if (url.protocol !== "https:" || url.host !== host) {
     throw new AxiError(`refusing to send a ${resource} token to '${url.host}'`, "VALIDATION_ERROR", [
       `Requests for --resource ${resource} must target https://${host}`,
     ]);
@@ -141,31 +156,30 @@ export async function sendPassthroughRequest<T = unknown>(
   options: RequestOptions,
 ): Promise<ApiResponse<T>> {
   return transmit<T>(profile, options, (shape, cls) => {
-    if (cls !== "write" && cls !== "destructive") return;
-    assertNotReadOnlyForced(shape.method);
-    if (API_WRITES_NEED_ALLOW_WRITES.has(shape.resource)) assertProfileAllowsWrites(profile, shape.method);
+    if (cls === "write" || cls === "destructive") assertPassthroughWriteAllowed(profile, shape);
   });
 }
 
 async function transmit<T>(
   profile: ResolvedProfile,
   options: RequestOptions,
-  authorize: (shape: RequestShape, cls: RequestClass) => void,
+  authorize: (shape: RequestShape, cls: RequestInspection["cls"]) => void,
 ): Promise<ApiResponse<T>> {
   options.signal?.throwIfAborted();
   const resource = options.resource ?? "arm";
   const method = (options.method ?? "GET").toUpperCase();
   const url = buildUrl(options);
   const shape = { resource, method, path: new URL(url).pathname, body: options.body };
-  const cls = classifyRequest(shape);
+  const inspected = inspectRequest(shape);
+  const cls = inspected.cls;
   const isWrite = cls !== "read" && cls !== "query";
-  assertReadOnlyBoundary(shape, cls);
-  assertEffectAllows(cls);
+  assertCredentialAllowed(profile, shape, inspected);
+  assertEffectAllows(inspected.credential === "returns" ? "secret" : cls);
   authorize(shape, cls);
 
   const credential = await resolveCredential(profile, resource, options.signal);
   const token = credential.header.replace(/^Bearer /, "");
-  const scrub = (text: string) => (token ? text.split(token).join(REDACTED) : text);
+  const scrub = (text: string) => redactText(token ? text.split(token).join(REDACTED) : text);
   const unknownOutcome = (requestId: string): AxiError => {
     const target = new URL(url);
     if (method === "POST") target.pathname = target.pathname.replace(/\/[^/]+\/?$/, "");
@@ -199,6 +213,7 @@ async function transmit<T>(
 
     let response: Response;
     try {
+      if (options.handoff) options.handoff.sent = true;
       response = await fetch(url, { method, headers, body, signal: options.signal });
     } catch (err) {
       const code = transportCode(err);
@@ -246,10 +261,12 @@ async function transmit<T>(
         status: response.status,
         headers: responseHeaders,
         text: scrub(text),
+        callerSecrets: options.callerSecrets ?? [],
         profile,
         resource,
         path: new URL(url).pathname,
         requestId: requestId ?? clientRequestId,
+        write: isWrite,
       }), response.status, requestId ?? clientRequestId, correlationId);
     }
     let parsedBody: unknown;
@@ -373,10 +390,12 @@ interface ErrorContext {
   status: number;
   headers: Record<string, string>;
   text: string;
+  callerSecrets: readonly string[];
   profile: ResolvedProfile;
   resource: Resource;
   path: string;
   requestId: string;
+  write: boolean;
 }
 
 interface ApiErrorNode {
@@ -430,7 +449,12 @@ function translateError(ctx: ErrorContext): AxiError {
   const parsedError = readApiError(ctx.text);
   const armCode = parsedError.code;
   const innerCode = parsedError.innerCode;
-  const message = (parsedError.message ?? ctx.text).slice(0, 400);
+  // The tool's own credential and the caller's secrets are hidden before the cut, so no part of one is left at the edge.
+  const cut = (text: string) => {
+    const hidden = hideCallerWords(text, ctx.callerSecrets);
+    return hidden.slice(0, cutBeforeMark(hidden, 400));
+  };
+  const message = cut(redactText(parsedError.message ?? ctx.text));
   const trace = `requestId: ${ctx.requestId}`;
   const fail = (text: string, code: string, hints: string[]) => new AxiError(text, code, [...hints, trace]);
   const codes = [
@@ -438,6 +462,18 @@ function translateError(ctx: ErrorContext): AxiError {
     ...(innerCode && innerCode !== armCode ? [`inner error: ${innerCode}`] : []),
   ];
 
+  // Azure checks the caller's access before it acts, so a 401 or 403 answer to a write in Azure's own
+  // error shape changed nothing. Another answer, such as a proxy's page, keeps the usual handling.
+  if (ctx.write && (status === 401 || status === 403) && typeof armCode === "string") {
+    const reason = parsedError.message ? cut(hideVendorReason(parsedError.message)) : "";
+    return fail(`write refused by ${HOSTS[resource]} (HTTP ${status}), nothing was changed: ${reason || "no reason given"}`,
+      isAuthFailure(status, armCode) ? "AUTH_REQUIRED" : "FORBIDDEN", [
+        isAuthFailure(status, armCode)
+          ? "Azure did not accept the credential, run `az-axi doctor` to check it"
+          : "The identity's Azure role does not allow this change",
+        ...codes,
+      ]);
+  }
   if (isAuthFailure(status, armCode)) {
     const claims = /claims=/i.test(headers["www-authenticate"] ?? "");
     return fail(`not authorized for ${resource} (profile '${profile.name}')`, "AUTH_REQUIRED", [

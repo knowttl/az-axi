@@ -5,8 +5,16 @@ import { actionName, canonicalSegments } from "./requestPath.js";
 /**
  * The only place requests are classified (PLAN.md Section 6.13.1).
  * Anything the rules do not recognize falls through to `write`, never to `read`.
+ * `secret` marks a request whose answer carries a secret.
  */
 export type RequestClass = "read" | "query" | "secret" | "destructive" | "write";
+
+/** What a request does to Azure state, and whether it touches a credential. */
+export interface RequestInspection {
+  cls: Exclude<RequestClass, "secret">;
+  /** `returns`: the answer carries a new or existing secret. `sets`: sets or removes a credential and returns none. */
+  credential?: "returns" | "sets";
+}
 
 export interface RequestShape {
   resource: Resource;
@@ -17,7 +25,7 @@ export interface RequestShape {
   body?: unknown;
 }
 
-/** POST actions that return credentials (final path segment, case-insensitive). */
+/** POST actions whose answer carries a secret (final path segment, case-insensitive). */
 export const SECRET_ACTIONS: readonly string[] = [
   "listKeys",
   "listKey",
@@ -49,16 +57,28 @@ export const SECRET_ACTIONS: readonly string[] = [
   "getConnectionInfo",
 ];
 
+/** The secret actions above that also change state: they mint or reset the secret they return. */
+export const SECRET_WRITE_ACTIONS: readonly string[] = [
+  "regeneratePassword",
+  "regenerateCredential",
+  "generateCredentials",
+  "regenerateSharedKey",
+  "beginGetAccess",
+];
+
 export const SECRET_PARAMETER_ACTIONS: readonly string[] = ["createQueryKey", "regenerateAdminKey"];
 
+/** Microsoft Graph actions whose POST answer is a new secret: an application password or a Temporary Access Pass. */
+export const GRAPH_SECRET_SEGMENTS: readonly string[] = ["addPassword", "temporaryAccessPassMethods"];
+
 /**
- * Microsoft Graph writes that create, store or return a credential: app and
- * service principal passwords, keys and signing certificates, federated
- * identity credentials, password single sign-on credentials, provisioning
- * secrets and Temporary Access Passes. Matched on any path segment.
+ * Microsoft Graph routes that set or remove a credential and return none:
+ * public keys and signing certificates, federated identity credentials,
+ * password single sign-on credentials, provisioning secrets, trust framework
+ * key uploads, Temporary Access Pass removal and password changes. Matched on
+ * any path segment.
  */
 export const GRAPH_CREDENTIAL_SEGMENTS: readonly string[] = [
-  "addPassword",
   "addKey",
   "addTokenSigningCertificate",
   "federatedIdentityCredentials",
@@ -73,9 +93,8 @@ export const GRAPH_CREDENTIAL_SEGMENTS: readonly string[] = [
 ];
 
 /**
- * Graph and Log Analytics body fields that carry a credential, matched without
- * case at any depth, so a credential cannot be set through an ordinary PATCH or
- * POST of the object that holds it.
+ * Graph and Log Analytics body fields that set a credential, matched without
+ * case at any depth. Microsoft Graph returns none of them in the answer.
  */
 export const CREDENTIAL_BODY_FIELDS: readonly string[] = [
   "passwordCredentials",
@@ -116,6 +135,8 @@ export const PROTECTED_AUTHORIZATION_TYPES: readonly string[] = [
 
 const lower = (values: readonly string[]) => new Set(values.map((v) => v.toLowerCase()));
 const SECRET_SET = lower(SECRET_ACTIONS);
+const SECRET_WRITE_SET = lower(SECRET_WRITE_ACTIONS);
+const GRAPH_SECRET_SET = lower(GRAPH_SECRET_SEGMENTS);
 const GRAPH_CREDENTIAL_SET = lower(GRAPH_CREDENTIAL_SEGMENTS);
 const CREDENTIAL_FIELD_SET = lower(CREDENTIAL_BODY_FIELDS);
 const SECRET_PARAMETER_SET = lower(SECRET_PARAMETER_ACTIONS);
@@ -207,6 +228,7 @@ function touchesNsgSecurityRule(s: string[]): boolean {
 
 const CREDENTIAL_ACTION = /^(?:list|regenerate|generate|get|retrieve|rotate|reset)\w*(?:keys?|secrets?|credentials?|passwords?|tokens?|sas)$/;
 
+/** Web App credential routes, read from the action form of each segment so `list,` and `keys,` count too. */
 function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
   if (s[0] !== "subscriptions" || s[2] !== "resourcegroups" || s[4] !== "providers") return false;
   const provider = s[5];
@@ -219,7 +241,26 @@ function isCredentialAction(s: string[], verb: "POST" | "PUT"): boolean {
     (route[0] === "host" && route[1] === "default"));
 }
 
-const SEVERITY: readonly RequestClass[] = ["read", "query", "write", "destructive", "secret"];
+/** A secret action that only reads the secret it returns: `list`, `get` and `retrieve` actions and the read-only names above. */
+function readsSecret(action: string): boolean {
+  return !SECRET_WRITE_SET.has(action) && (SECRET_SET.has(action) || /^(?:list|get|retrieve)/.test(action));
+}
+
+/** The class a request has before any credential rule: reads, reviewed query POSTs, destructive actions, writes. */
+function ordinaryClass(resource: Resource, verb: string, s: string[], last: string): RequestInspection["cls"] {
+  if (verb === "POST") {
+    if (isQueryPost(resource, s)) return "query";
+    if (resource === "arm" && (isSentinelIncidentRelatedRead(s) || isPolicyStateQueryRead(s))) return "query";
+    return DESTRUCTIVE_SET.has(last) ? "destructive" : "write";
+  }
+  if (verb === "DELETE") return "destructive";
+  if ((verb === "PUT" || verb === "PATCH") && (touchesProtectedAuthorizationType(s) || touchesNsgSecurityRule(s))) {
+    return "destructive";
+  }
+  return "write";
+}
+
+const SEVERITY: readonly RequestInspection["cls"][] = ["read", "query", "write", "destructive"];
 const BATCH_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
 function batchUnreadable(reason: string): never {
@@ -229,12 +270,16 @@ function batchUnreadable(reason: string): never {
   ]);
 }
 
-const BATCH_PART_KEYS = new Set(["method", "url", "path", "workspace", "body"]);
+/** The documented batch fields. Any other key, or one in another case, could change what the service runs, so it is refused. */
+const BATCH_KEYS = new Set(["requests"]);
+const BATCH_PART_KEYS: Record<Exclude<Resource, "arm">, ReadonlySet<string>> = {
+  graph: new Set(["id", "method", "url", "headers", "body", "dependsOn"]),
+  logs: new Set(["id", "method", "path", "workspace", "headers", "body"]),
+};
 
-/** A key in another case could be the one the service reads, so it is refused instead of ignored. */
-function assertExactKeys(value: object, names: ReadonlySet<string>): void {
-  const odd = Object.keys(value).find((key) => !names.has(key) && names.has(key.toLowerCase()));
-  if (odd !== undefined) batchUnreadable(`the key '${odd}' must be written in lower case`);
+function assertKnownKeys(value: object, names: ReadonlySet<string>): void {
+  const unknown = Object.keys(value).find((key) => !names.has(key));
+  if (unknown !== undefined) batchUnreadable(`'${unknown}' is not a batch field this tool reads`);
 }
 
 /** Any object key, at any depth, that names a credential field. */
@@ -254,19 +299,20 @@ function hasCredentialField(body: unknown): boolean {
 }
 
 /**
- * A Graph or Log Analytics `$batch` is as severe as its most severe part. Every
- * part goes through classifyRequest itself, and a batch that cannot be read
- * completely is refused.
+ * A Graph or Log Analytics `$batch` is as severe as its most severe part and
+ * returns a secret when any part does. Every part goes through inspectRequest
+ * itself, and a batch that cannot be read completely is refused.
  */
-function classifyBatch(resource: Resource, s: string[], body: unknown): RequestClass {
-  if (body !== null && typeof body === "object") assertExactKeys(body, new Set(["requests"]));
+function inspectBatch(resource: Exclude<Resource, "arm">, s: string[], body: unknown): RequestInspection {
+  if (body !== null && typeof body === "object") assertKnownKeys(body, BATCH_KEYS);
   const requests = body !== null && typeof body === "object" && !Array.isArray(body)
     ? (body as { requests?: unknown }).requests : undefined;
   if (!Array.isArray(requests) || requests.length === 0) batchUnreadable("the body needs a non-empty requests array");
-  let worst: RequestClass = "query";
+  let worst: RequestInspection["cls"] = "query";
+  let credential: RequestInspection["credential"];
   for (const part of requests) {
     if (part === null || typeof part !== "object" || Array.isArray(part)) batchUnreadable("every part must be an object");
-    assertExactKeys(part, BATCH_PART_KEYS);
+    assertKnownKeys(part, BATCH_PART_KEYS[resource]);
     const { method, url, path, workspace, body: partBody } = part as Record<string, unknown>;
     if (typeof method !== "string" || !BATCH_METHODS.has(method.toUpperCase())) batchUnreadable("every part needs a known method");
     if (partBody !== undefined && partBody !== null && typeof partBody !== "object") batchUnreadable("a part body must be a JSON object or array");
@@ -281,54 +327,54 @@ function classifyBatch(resource: Resource, s: string[], body: unknown): RequestC
       : typeof workspace === "string" ? `/${s[0]}/workspaces/${encodeURIComponent(workspace)}` : `/${s[0]}`;
     const partPath = `${root}/${relativePath.replace(/^\//, "")}`;
     canonicalSegments(partPath);
-    const cls = classifyRequest({ resource, method, path: `${partPath}${query}`, body: partBody });
-    if (SEVERITY.indexOf(cls) > SEVERITY.indexOf(worst)) worst = cls;
+    const inspected = inspectRequest({ resource, method, path: `${partPath}${query}`, body: partBody });
+    if (SEVERITY.indexOf(inspected.cls) > SEVERITY.indexOf(worst)) worst = inspected.cls;
+    if (inspected.credential === "returns" || credential === undefined) credential = inspected.credential ?? credential;
   }
-  return worst;
+  return credential === undefined ? { cls: worst } : { cls: worst, credential };
 }
 
-export function classifyRequest({ resource, method, path, body }: RequestShape): RequestClass {
+export function inspectRequest({ resource, method, path, body }: RequestShape): RequestInspection {
   const verb = method.toUpperCase();
-  if (verb === "GET" || verb === "HEAD") return "read";
+  if (verb === "GET" || verb === "HEAD") return { cls: "read" };
   const s = segmentsOf(path);
   const actions = s.map(actionName);
   const last = actions[actions.length - 1] ?? "";
+  const cls = ordinaryClass(resource, verb, s, last);
+  const returning = (reads: boolean): RequestInspection => ({ cls: reads && verb === "POST" ? "read" : cls, credential: "returns" });
   if (resource !== "arm") {
-    if (actions.some((action) => GRAPH_CREDENTIAL_SET.has(action) || SECRET_SET.has(action) || CREDENTIAL_ACTION.test(action))) return "secret";
-    if (hasCredentialField(body)) return "secret";
-    if (verb === "POST" && last === "$batch") return classifyBatch(resource, s, body);
+    const secretActions = actions.filter((action) =>
+      SECRET_SET.has(action) || CREDENTIAL_ACTION.test(action) || (verb === "POST" && GRAPH_SECRET_SET.has(action)));
+    // Only a reading secret action as the last segment, with no credential in the body, is a read.
+    if (secretActions.length) return returning(secretActions.includes(last) && secretActions.every(readsSecret) && !hasCredentialField(body));
+    if (verb === "POST" && last === "$batch") return inspectBatch(resource, s, body);
+    if (actions.some((action) => GRAPH_CREDENTIAL_SET.has(action) || GRAPH_SECRET_SET.has(action)) || hasCredentialField(body)) {
+      return { cls, credential: "sets" };
+    }
+    return { cls };
   }
-  if (verb === "POST") {
-    if (isQueryPost(resource, s)) return "query";
-    if (resource === "arm" && isSentinelIncidentRelatedRead(s)) return "query";
-    if (resource === "arm" && isPolicyStateQueryRead(s)) return "query";
-    if (SECRET_SET.has(last) || CREDENTIAL_ACTION.test(last) || (resource === "arm" && isCredentialAction(s, verb))) return "secret";
+  if (verb === "POST" && cls !== "query") {
+    if (SECRET_SET.has(last) || CREDENTIAL_ACTION.test(last) || isCredentialAction(actions, verb)) return returning(readsSecret(last));
     if (s[s.length - 6] === "providers" && s[s.length - 5] === "microsoft.search" &&
-        s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(actions[actions.length - 2] ?? "")) return "secret";
-    if (DESTRUCTIVE_SET.has(last)) return "destructive";
-    return "write";
+        s[s.length - 4] === "searchservices" && SECRET_PARAMETER_SET.has(actions[actions.length - 2] ?? "")) return returning(false);
   }
-  if (verb === "DELETE") return "destructive";
-  if (verb === "PUT" && resource === "arm" && isCredentialAction(s, verb)) return "secret";
-  if ((verb === "PUT" || verb === "PATCH") && (touchesProtectedAuthorizationType(s) || touchesNsgSecurityRule(s))) {
-    return "destructive";
-  }
-  return "write";
+  if (verb === "PUT" && isCredentialAction(actions, verb)) return returning(false);
+  return { cls };
 }
 
-/**
- * The boundary no profile or flag can move: actions that create or return
- * credentials are never sent. Hints never mention how writes are enabled.
- */
+/** The request's class, with `secret` for a request whose answer carries a secret. */
+export function classifyRequest(request: RequestShape): RequestClass {
+  const inspected = inspectRequest(request);
+  return inspected.credential === "returns" ? "secret" : inspected.cls;
+}
+
+/** Named commands never send a request whose answer carries a secret; `api` decides with the profile's showSecrets. */
 export function assertReadOnlyBoundary(request: RequestShape, cls: RequestClass): void {
   if (cls === "secret") {
     throw new AxiError(
-      `blocked: ${request.method.toUpperCase()} ${segmentsOf(request.path).at(-1)} creates or returns credentials`,
+      `blocked: ${request.method.toUpperCase()} ${segmentsOf(request.path).at(-1)} returns a secret`,
       "READ_ONLY",
-      [
-        "az-axi never calls actions that create or return keys, secrets or credentials",
-        "Use the Azure portal or the Azure CLI for these",
-      ],
+      ["Named commands never call actions that return keys, secrets or credentials"],
     );
   }
 }
